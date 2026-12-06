@@ -183,6 +183,7 @@ jobs:
 
       - name: Build Tauri v2 bundles (${{ matrix.bundles }})
         working-directory: src-tauri
+        shell: bash
         run: tauri build --bundles "${{ matrix.bundles }}" -- --locked
 
       - name: Build hardened <= 80 MiB Linux .AppImage & verify SHA-256
