@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-probe-hardware"
+description = "Enables the probe_hardware command without any pre-configured scope."
+commands.allow = ["probe_hardware"]
+
+[[permission]]
+identifier = "deny-probe-hardware"
+description = "Denies the probe_hardware command without any pre-configured scope."
+commands.deny = ["probe_hardware"]

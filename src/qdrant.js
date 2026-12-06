@@ -369,13 +369,39 @@ function isExternalWebUrl(rawUrl) {
 }
 
 /**
+ * Determina se a integração com o Qdrant Vector DB está habilitada (estritamente opt-in, AD-6):
+ * - Desabilitado por padrão (modo standalone SQLite FTS5, zero sondas de rede);
+ * - Habilitado apenas com `options.enabled === true`, `QDRANT_ENABLED=true`,
+ *   `config.memory.qdrantEnabled === true`, ou quando testes injetam `requestFn` + `QDRANT_URL`.
+ */
+function isQdrantEnabled(env = process.env, options = {}) {
+  if (typeof options.enabled === 'boolean') {
+    return options.enabled;
+  }
+  const rawFlag = String(env?.QDRANT_ENABLED ?? '').trim().toLowerCase();
+  if (rawFlag === 'true' || rawFlag === '1' || rawFlag === 'yes') {
+    return true;
+  }
+  if (rawFlag === 'false' || rawFlag === '0' || rawFlag === 'no') {
+    return false;
+  }
+  if (options.config?.memory?.qdrantEnabled === true) {
+    return true;
+  }
+  if (typeof options.requestFn === 'function' && String(env?.QDRANT_URL || '').trim()) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * Camada de persistência vetorial e documental nativa 1024d (`bge-m3`) no Qdrant Vector DB (6333).
- * Sincroniza conversas, turnos verificados, fontes Readability e cache semântico na coleção
- * `deepevil_conversations_v2` (ou na coleção configurada em `QDRANT_COLLECTION`, detectando
- * automaticamente a dimensão real via `GET /collections/:name`).
+ * Estritamente opt-in (AD-6): quando desabilitada, retorna imediatamente em modo standalone-fts5
+ * sem disparar nenhuma sonda de rede.
  */
 function createQdrantStore(options = {}) {
   const env = options.env || process.env;
+  const enabled = isQdrantEnabled(env, options);
   const httpRequest = options.requestFn || request;
   const collection = options.collection || env.QDRANT_COLLECTION || DEFAULT_COLLECTION;
   const configuredUrl = String(env.QDRANT_URL || '').trim().replace(/\/+$/, '');
@@ -388,6 +414,31 @@ function createQdrantStore(options = {}) {
   let collectionVectorSize = Number(options.vectorSize) || DEFAULT_VECTOR_SIZE;
   let collectionNamedVector = null;
   let kbCollectionMeta = null;
+
+  if (!enabled) {
+    const disabledStatus = () => ({
+      enabled: false,
+      online: false,
+      connected: false,
+      mode: 'standalone-fts5',
+      url: null,
+      collection,
+      vectorSize: collectionVectorSize
+    });
+    return {
+      collection,
+      enabled: false,
+      isEnabled: () => false,
+      getVectorSize: () => collectionVectorSize,
+      getStatus: async () => disabledStatus(),
+      checkHealth: async () => disabledStatus(),
+      searchKnowledge: async () => [],
+      searchHybridSources: async () => [],
+      findSemanticCacheHit: async () => null,
+      indexTurn: async () => null,
+      deleteConversationPoints: async () => false
+    };
+  }
 
   function formatSearchVector(vec, namedVector = collectionNamedVector) {
     if (namedVector) {
@@ -522,6 +573,11 @@ function createQdrantStore(options = {}) {
 
   return {
     collection,
+    enabled: true,
+
+    isEnabled() {
+      return true;
+    },
 
     getVectorSize() {
       return collectionVectorSize;
@@ -530,6 +586,8 @@ function createQdrantStore(options = {}) {
     async getStatus() {
       const url = await resolveHealthyUrl();
       return {
+        enabled: true,
+        mode: 'qdrant',
         online: Boolean(url),
         connected: Boolean(url),
         url: url || candidateUrls[0],
@@ -541,6 +599,8 @@ function createQdrantStore(options = {}) {
     async checkHealth() {
       const url = await ensureCollection();
       return {
+        enabled: true,
+        mode: 'qdrant',
         online: Boolean(url),
         connected: Boolean(url),
         url: url || candidateUrls[0],
@@ -1044,5 +1104,6 @@ module.exports = {
   textToDeterministicVector,
   embedTextSemantic,
   embedTextsBatch,
+  isQdrantEnabled,
   createQdrantStore
 };

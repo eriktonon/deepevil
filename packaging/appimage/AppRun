@@ -1,0 +1,24 @@
+#!/usr/bin/env sh
+set -eu
+
+HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+export APPDIR="${HERE}"
+
+# AD-8: Preserve original host LD_LIBRARY_PATH BEFORE any AppImage library path
+# adjustment so the Rust RuntimeSupervisor restores host libraries when spawning
+# immutable host binaries such as /usr/bin/llama-server (CUDA/Vulkan/glibc).
+export APPIMAGE_ORIG_LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"
+
+if [ -d "${HERE}/usr/lib" ]; then
+  if [ -n "${LD_LIBRARY_PATH:-}" ]; then
+    export LD_LIBRARY_PATH="${HERE}/usr/lib:${LD_LIBRARY_PATH}"
+  else
+    export LD_LIBRARY_PATH="${HERE}/usr/lib"
+  fi
+fi
+
+# AD-1: Default Linux WebKitGTK DMABUF safeguard unless explicitly overridden
+export WEBKIT_DISABLE_DMABUF_RENDERER="${WEBKIT_DISABLE_DMABUF_RENDERER:-1}"
+export DEEPEVIL_APP_ROOT="${HERE}/usr/lib/deepevil"
+
+exec "${HERE}/usr/bin/deepevil-desktop" "$@"

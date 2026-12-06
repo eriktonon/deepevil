@@ -478,7 +478,23 @@
     nameSpan.className = 'topbar-model-name';
     nameSpan.textContent = String(modelName);
 
-    topBadge.replaceChildren(dot, nameSpan);
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const chev = document.createElementNS(svgNS, 'svg');
+    chev.setAttribute('class', 'topbar-pill-chevron');
+    chev.setAttribute('width', '12');
+    chev.setAttribute('height', '12');
+    chev.setAttribute('viewBox', '0 0 24 24');
+    chev.setAttribute('fill', 'none');
+    chev.setAttribute('stroke', 'currentColor');
+    chev.setAttribute('stroke-width', '2.2');
+    chev.setAttribute('stroke-linecap', 'round');
+    chev.setAttribute('stroke-linejoin', 'round');
+    chev.setAttribute('aria-hidden', 'true');
+    const poly = document.createElementNS(svgNS, 'polyline');
+    poly.setAttribute('points', '6 9 12 15 18 9');
+    chev.appendChild(poly);
+
+    topBadge.replaceChildren(dot, nameSpan, chev);
   }
 
   function readModelCatalogFromSelect(selectEl) {
@@ -805,9 +821,16 @@
 
   async function refreshOllamaModelsDropdown() {
     try {
-      const res = await fetch('/api/models', { headers: { Accept: 'application/json' } });
-      if (!res.ok) return;
-      const data = await res.json();
+      const bridge = getDesktopBridge();
+      let data = null;
+      if (bridge && bridge.isDesktop()) {
+        data = await bridge.getModelCatalog();
+      }
+      if (!data || !Array.isArray(data.models) || data.models.length === 0) {
+        const res = await fetch('/api/models', { headers: { Accept: 'application/json' } });
+        if (!res.ok) return;
+        data = await res.json();
+      }
       if (!data || !Array.isArray(data.models) || data.models.length === 0) return;
 
       const selectEl = document.getElementById('model-select');
@@ -819,9 +842,26 @@
       data.models.forEach((m) => {
         const name = typeof m === 'string' ? m : String(m?.name || '');
         if (!name) return;
+        const statusTag =
+          typeof m === 'object' && m !== null
+            ? (m.active
+                ? 'Ativo'
+                : m.installed
+                ? 'Instalado'
+                : m.zeroCopyOllama
+                ? '0-Copy'
+                : '')
+            : '';
         const rawBadge =
           typeof m === 'object' && m !== null
-            ? (m.parameterSize || (m.sizeGb ? (m.sizeGb === 'Cloud' ? 'Cloud' : `${m.sizeGb}GB`) : ''))
+            ? (m.parameterSize ||
+                (m.sizeGb
+                  ? m.sizeGb === 'Cloud'
+                    ? 'Cloud'
+                    : statusTag
+                    ? `${m.sizeGb}GB · ${statusTag}`
+                    : `${m.sizeGb}GB`
+                  : statusTag))
             : '';
         const option = document.createElement('option');
         option.value = name;
@@ -1037,9 +1077,29 @@
   // 10. Delegação de Teclado (Enter, /, Ctrl+K, Esc, Focus Trap no Drawer)
   // =========================================================================
   document.addEventListener('keydown', (event) => {
+    // Focus trap dentro de modal ativo (Onboarding, Model Manager, Settings)
+    if (event.key === 'Tab' && activeModalId) {
+      const modalEl = document.getElementById(activeModalId);
+      const focusables = getFocusableInContainer(modalEl);
+      if (focusables.length > 0) {
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+          return;
+        }
+        if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+          return;
+        }
+      }
+    }
+
     // Focus trap dentro da sidebar no mobile drawer
     const shell = document.getElementById('app-shell');
-    if (event.key === 'Tab' && shell && shell.classList.contains('drawer-open')) {
+    if (event.key === 'Tab' && !activeModalId && shell && shell.classList.contains('drawer-open')) {
       const focusables = getFocusableInSidebar();
       if (focusables.length > 0) {
         const first = focusables[0];
@@ -1075,6 +1135,7 @@
     // Ctrl+K / Cmd+K -> focar campo de busca principal
     if ((event.ctrlKey || event.metaKey) && String(event.key || '').toLowerCase() === 'k') {
       event.preventDefault();
+      if (activeModalId) closeActiveModal(false);
       const input = document.getElementById('question-input');
       if (input) {
         input.focus();
@@ -1083,15 +1144,22 @@
       return;
     }
 
-    // Tecla '/' fora de campos editáveis -> focar campo de busca principal
-    if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey && !isEditableTarget(target)) {
+    // Tecla '/' fora de campos editáveis e modais -> focar campo de busca principal
+    if (
+      event.key === '/' &&
+      !activeModalId &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !isEditableTarget(target)
+    ) {
       event.preventDefault();
       const input = document.getElementById('question-input');
       if (input) input.focus();
       return;
     }
 
-    // Escape -> ordem determinística: popover citação -> combobox -> opções mobile -> drawer -> stop stream
+    // Escape -> ordem determinística: popover citação -> combobox -> modal ativo -> leitor split-view -> opções mobile -> drawer -> stop stream
     if (event.key === 'Escape') {
       if (activeCitationPopover) {
         event.preventDefault();
@@ -1101,6 +1169,16 @@
       if (comboboxOpen) {
         event.preventDefault();
         closeModelCombobox(true);
+        return;
+      }
+      if (activeModalId) {
+        event.preventDefault();
+        closeActiveModal(true);
+        return;
+      }
+      if (isSourceReaderOpen()) {
+        event.preventDefault();
+        closeSourceReader(true);
         return;
       }
       const deck = document.getElementById('composer-control-deck');
@@ -1409,14 +1487,30 @@
       const cache = getOriginalAnswerCache();
       cache.delete(String(turnId));
 
-      fetch(`/turns/${encodeURIComponent(turnId)}/rewrite`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ model: selectedModel })
-      })
-        .then((res) => (res.ok ? res.json() : Promise.reject(new Error('HTTP error'))))
+      Promise.resolve(
+        ensureDesktopLlmReadyForInference(selectedModel, (msg) => {
+          if (labelEl && msg) labelEl.textContent = msg;
+        })
+      )
+        .then((prep) => {
+          if (!prep || !prep.ok) {
+            resetRewriteButton(turnId);
+            return null;
+          }
+          if (labelEl) labelEl.textContent = 'Regerando…';
+          return fetch(`/turns/${encodeURIComponent(turnId)}/rewrite`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({ model: prep.modelId || selectedModel })
+          });
+        })
+        .then((res) => {
+          if (!res) return null;
+          return res.ok ? res.json() : Promise.reject(new Error('HTTP error'));
+        })
         .then((data) => {
-          if (data && data.ok) {
+          if (!data) return;
+          if (data.ok) {
             closeTurnStream(String(turnId));
             connectTurnStream(String(turnId), { shouldScroll: false });
           } else {
@@ -1429,7 +1523,107 @@
       return;
     }
 
-    // Destaque da nota de rodapé ao clicar em citação [1] ou card da faixa de fontes
+    // Abertura de Modais Desktop UX (Model Manager, Onboarding Hardware, Configurações)
+    if (target.closest('#top-bar-llm-badge') || target.closest('[data-open-model-manager]')) {
+      openModelManagerModal(target.closest('button'));
+      return;
+    }
+    if (target.closest('#open-onboarding-btn') || target.closest('#mm-open-onboarding-btn')) {
+      if (activeModalId === 'model-manager-modal') {
+        closeActiveModal(false);
+      }
+      openOnboardingModal(target.closest('button'));
+      return;
+    }
+    if (target.closest('#open-settings-btn')) {
+      openSettingsModal(target.closest('button'));
+      return;
+    }
+
+    // Fechamento de modais (botões fechar / cancelar / clique no backdrop)
+    if (
+      target.closest('#onboarding-close-btn') ||
+      target.closest('#onboarding-skip-btn') ||
+      target.closest('#model-manager-close-btn') ||
+      target.closest('#settings-close-btn') ||
+      target.closest('#settings-cancel-btn')
+    ) {
+      if (target.closest('#onboarding-skip-btn')) {
+        safeStorageSet('deepevil_onboarding_dismissed', '1');
+      }
+      closeActiveModal(true);
+      return;
+    }
+    if (activeModalId && target.id === activeModalId) {
+      closeActiveModal(true);
+      return;
+    }
+
+    // Onboarding Wizard: seleção de tier e ações de instalação/pausa/cancelamento
+    const onboardingTierCard = target.closest('[data-onboarding-model-id]');
+    if (onboardingTierCard) {
+      selectOnboardingModel(onboardingTierCard.getAttribute('data-onboarding-model-id'));
+      return;
+    }
+    if (target.closest('#onboarding-install-btn')) {
+      handleOnboardingInstallOrActivate();
+      return;
+    }
+    if (target.closest('#onboarding-pause-btn')) {
+      handleOnboardingCancelDownload(true);
+      return;
+    }
+    if (target.closest('#onboarding-cancel-btn')) {
+      handleOnboardingCancelDownload(false);
+      return;
+    }
+
+    // Model Manager: filtro de tier, descarregar VRAM e ações por modelo
+    const tierFilterTab = target.closest('[data-mm-tier-filter]');
+    if (tierFilterTab) {
+      setModelManagerTierFilter(tierFilterTab.getAttribute('data-mm-tier-filter') || 'all');
+      return;
+    }
+    if (target.closest('#mm-unload-vram-btn')) {
+      handleUnloadVramNow();
+      return;
+    }
+    const mmActionBtn = target.closest('[data-mm-action]');
+    if (mmActionBtn) {
+      const action = mmActionBtn.getAttribute('data-mm-action');
+      const modelId = mmActionBtn.getAttribute('data-model-id');
+      if (action && modelId) {
+        handleModelManagerAction(action, modelId, mmActionBtn);
+      }
+      return;
+    }
+
+    // Banner de alerta de runtime (dismiss)
+    if (target.closest('[data-dismiss-runtime-alert]')) {
+      const banner = document.getElementById('runtime-alert-banner');
+      if (banner) banner.hidden = true;
+      return;
+    }
+
+    // Split-View Source Reader: fechar, abrir janela auxiliar isolada, abrir por botão no rodapé
+    if (target.closest('#reader-close-btn')) {
+      closeSourceReader(true);
+      return;
+    }
+    if (target.closest('#reader-open-external-btn')) {
+      handleOpenAuxiliaryReaderWindow();
+      return;
+    }
+    const openReaderBtn = target.closest('[data-open-reader-source]');
+    if (openReaderBtn) {
+      const dbSrcId = openReaderBtn.getAttribute('data-open-reader-source');
+      if (dbSrcId) {
+        openSourceReader(dbSrcId, openReaderBtn);
+      }
+      return;
+    }
+
+    // Destaque da nota de rodapé e abertura do Split-View Source Reader ao clicar em [1] ou card de fonte
     const citationLink = target.closest('.citation-link, .top-source-card');
     if (citationLink) {
       hideActiveCitationPopover();
@@ -1446,6 +1640,11 @@
             details.open = true;
           }
         }
+      }
+      const dbSourceId = citationLink.getAttribute('data-db-source-id');
+      if (dbSourceId) {
+        event.preventDefault();
+        openSourceReader(dbSourceId, citationLink);
       }
     }
   });
@@ -1488,6 +1687,106 @@
   });
 
   let restoreComposerFocusAfterAsk = false;
+  let pendingLlmActivationPromise = null;
+
+  /**
+   * Em Desktop Mode (Tauri v2), garante lazy auto-wake idempotente do sidecar `llama-server`
+   * antes de disparar `/ask`, `/rewrite` ou `/api/sources/:id/ask`:
+   * - Se o modelo já estiver rodando no `llama-server`, retorna instantaneamente (<2ms);
+   * - Se estiver instalado ou reusável via Ollama (0-Copy em `~/.ollama` ou `/var/lib/ollama`),
+   *   inicializa `llama-server` automaticamente e faz hot-swap do Core Worker;
+   * - Se ainda não existir localmente, orienta e abre o Gerenciador de Tiers soberanos.
+   */
+  async function ensureDesktopLlmReadyForInference(preferredModelId, onStatus) {
+    const bridge = getDesktopBridge();
+    if (!bridge || !bridge.isDesktop()) {
+      return { ok: true, modelId: preferredModelId || '' };
+    }
+
+    const selectEl = document.getElementById('model-select');
+    let targetModel = String(
+      preferredModelId ||
+      (selectEl && selectEl.value) ||
+      'eriktonon/deepseek-v4.1-flash-1017:9b'
+    ).trim();
+
+    if (pendingLlmActivationPromise) {
+      return pendingLlmActivationPromise;
+    }
+
+    pendingLlmActivationPromise = (async () => {
+      try {
+        const rt = await bridge.getRuntimeStatus();
+        cachedRuntimeStatus = rt;
+        const state = String((rt && rt.llamaState) || 'unloaded').toLowerCase();
+        const isLive = state === 'running' || state === 'ready';
+        if (isLive && rt.activeModelId && (!targetModel || rt.activeModelId === targetModel)) {
+          return { ok: true, modelId: rt.activeModelId };
+        }
+
+        if (typeof onStatus === 'function') {
+          onStatus(`Carregando ${targetModel} no motor local…`);
+        } else {
+          showComposerError(`Inicializando motor local (llama-server) para ${targetModel}…`);
+        }
+
+        const matchedEntry = cachedCatalogEntries.find((m) => m.id === targetModel);
+        const activateOpts = matchedEntry && matchedEntry.recommendedCtx
+          ? { ctxSize: matchedEntry.recommendedCtx }
+          : {};
+
+        await bridge.activateModel(targetModel, activateOpts);
+        syncActiveModelAcrossUi(targetModel);
+        clearComposerError();
+        refreshOllamaModelsDropdown().catch(() => {});
+        return { ok: true, modelId: targetModel };
+      } catch (err) {
+        const errMsg = String((err && err.message) || err || '');
+        const notInstalled = /not installed|ERR_INVALID_PATH|not found in embedded/i.test(errMsg);
+        if (notInstalled) {
+          showComposerError(
+            `Modelo ${targetModel} ainda não está instalado localmente. Escolha um tier instalado ou 0-Copy no gerenciador.`
+          );
+          openModelManagerModal();
+        } else {
+          showComposerError(`Falha ao iniciar motor local (${targetModel}): ${errMsg || 'verifique o gerenciador de tiers.'}`);
+        }
+        return { ok: false, notInstalled, error: errMsg, modelId: targetModel };
+      } finally {
+        pendingLlmActivationPromise = null;
+      }
+    })();
+
+    return pendingLlmActivationPromise;
+  }
+
+  document.body.addEventListener('htmx:confirm', (event) => {
+    const elt = event.detail && event.detail.elt;
+    if (!elt || elt.id !== 'ask-form') return;
+    const bridge = getDesktopBridge();
+    if (!bridge || !bridge.isDesktop()) return;
+
+    const qInput = document.getElementById('question-input');
+    if (qInput && !qInput.value.trim()) return;
+
+    event.preventDefault();
+    const submitBtn = elt.querySelector('button[type="submit"]');
+    const submitLabel = document.getElementById('ask-submit-label');
+    const origBtnText = submitLabel ? submitLabel.textContent : '';
+    if (submitBtn) submitBtn.disabled = true;
+
+    ensureDesktopLlmReadyForInference('', (statusMsg) => {
+      if (submitLabel && statusMsg) submitLabel.textContent = 'Carregando LLM…';
+      showComposerError(statusMsg);
+    }).then((prep) => {
+      if (submitBtn) submitBtn.disabled = false;
+      if (submitLabel && origBtnText) submitLabel.textContent = origBtnText;
+      if (prep && prep.ok) {
+        clearComposerError();
+        event.detail.issueRequest(true);
+      }
+    });
+  });
 
   document.body.addEventListener('htmx:beforeRequest', (event) => {
     const elt = event.detail && event.detail.elt;
@@ -1542,6 +1841,1419 @@
     }
   });
 
+  // =========================================================================
+  // 13. Desktop UX Controllers (Onboarding, 5-Tier Model Manager, Split-View Reader, Settings)
+  // =========================================================================
+  let activeModalId = null;
+  let modalPreviouslyFocused = null;
+  let readerPreviouslyFocused = null;
+  let activeReaderSource = null;
+
+  let cachedHardwareProfile = null;
+  let cachedCatalogEntries = [];
+  let cachedRuntimeStatus = null;
+  let selectedOnboardingModelId = '';
+  let activeDownloadModelId = '';
+  let activeDownloadProgressByModel = new Map();
+  let currentTierFilter = 'all';
+
+  const TIER_GROUP_ORDER = [
+    { key: 'eco', title: 'Eco · 2B (521 MiB)', subtitle: '4–8 GB RAM · CPU-only / ultraleve' },
+    { key: 'light', title: 'Leve · 4B (1.1 GiB)', subtitle: '8–12 GB RAM · 4 GB VRAM' },
+    { key: 'balanced', title: 'Equilibrado · 8B / 9B', subtitle: '6–8 GB VRAM · Pesquisa rápida e uso corporativo' },
+    { key: 'standard_search', title: 'Padrão Search · 9B Flagship', subtitle: '8–16 GB VRAM · Melhor equilíbrio entre precisão e velocidade' },
+    { key: 'deep_research', title: 'Deep Research · 27B / 30B', subtitle: '16–24+ GB VRAM · Síntese analítica de longa janela' }
+  ];
+
+  function getDesktopBridge() {
+    return window.DeepEvilDesktop || null;
+  }
+
+  function mapTierToGroupKey(tier) {
+    const clean = String(tier || '').trim().toLowerCase();
+    if (clean === 'balanced_enterprise') return 'balanced';
+    if (clean === 'deep_research_max') return 'deep_research';
+    return clean || 'standard_search';
+  }
+
+  function formatBytesCompact(bytes) {
+    const n = Number(bytes || 0);
+    if (!Number.isFinite(n) || n <= 0) return '0 MB';
+    const gib = 1024 ** 3;
+    const mib = 1024 ** 2;
+    if (n >= gib) return `${(n / gib).toFixed(2)} GiB`;
+    return `${(n / mib).toFixed(1)} MiB`;
+  }
+
+  function formatSpeedBps(bps) {
+    const n = Number(bps || 0);
+    if (!Number.isFinite(n) || n <= 0) return '—';
+    const mbps = n / (1024 ** 2);
+    return mbps >= 1 ? `${mbps.toFixed(1)} MB/s` : `${Math.round(n / 1024)} KB/s`;
+  }
+
+  function formatEtaSeconds(secs) {
+    const n = Number(secs);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    if (n < 60) return `ETA ${Math.ceil(n)}s`;
+    const mins = Math.floor(n / 60);
+    const rem = Math.ceil(n % 60);
+    return `ETA ${mins}m ${rem}s`;
+  }
+
+  function formatMiBAsGiB(mib) {
+    const n = Number(mib || 0);
+    if (!Number.isFinite(n) || n <= 0) return '0 GB';
+    const gib = n / 1024;
+    return gib >= 10 ? `${Math.round(gib)} GB` : `${gib.toFixed(1)} GB`;
+  }
+
+  function getMaxGpuVramMiB(hw) {
+    if (!hw || !Array.isArray(hw.gpus) || hw.gpus.length === 0) return 0;
+    return hw.gpus.reduce(
+      (max, g) => Math.max(max, Number(g && (g.vramTotalMiB || g.vramMiB || g.vram_mib) || 0)),
+      0
+    );
+  }
+
+  function evaluateHardwareCompatibility(model, hw) {
+    if (!hw || hw.supported === false || !hw.totalRamMiB) {
+      return { level: 'neutral', label: model.hardwareTarget || 'Requisito padrão' };
+    }
+    const ramMiB = Number(hw.totalRamMiB || 0);
+    const vramMiB = getMaxGpuVramMiB(hw);
+    const needRam = Number(model.minRamMiB || 4096);
+    const needVram = Number(model.minVramMiB || 0);
+
+    if (needVram === 0 && ramMiB >= needRam) {
+      return { level: 'ok', label: 'Compatível (CPU/RAM)' };
+    }
+    if (vramMiB >= needVram && ramMiB >= needRam) {
+      return { level: 'ok', label: 'Compatível (GPU)' };
+    }
+    if (ramMiB >= needRam) {
+      return { level: 'warn', label: 'CPU / Offload Parcial' };
+    }
+    return { level: 'tight', label: 'Acima da RAM/VRAM atual' };
+  }
+
+  function getModelStatusDescriptor(model) {
+    if (activeDownloadProgressByModel.has(model.id)) {
+      return { key: 'Downloading', label: 'Baixando…', pillClass: 'de-pill-warn' };
+    }
+    const raw = String(model.status || '');
+    if (model.active || raw === 'Active') {
+      return { key: 'Active', label: 'Ativo', pillClass: 'de-pill-ok' };
+    }
+    if (model.installed || raw === 'Installed') {
+      return { key: 'Installed', label: 'Instalado', pillClass: 'de-pill-info' };
+    }
+    if (model.zeroCopyOllama || raw === 'OllamaReusable') {
+      return { key: 'OllamaReusable', label: 'Reuso Ollama 0-Copy', pillClass: 'de-pill-amber' };
+    }
+    return { key: 'NotInstalled', label: 'Baixar', pillClass: 'de-pill-neutral' };
+  }
+
+  function getFocusableInContainer(container) {
+    if (!container) return [];
+    const selector = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    return Array.from(container.querySelectorAll(selector)).filter((el) => {
+      const style = window.getComputedStyle(el);
+      return style.display !== 'none' && style.visibility !== 'hidden' && !el.closest('[hidden]');
+    });
+  }
+
+  function openModal(modalId, triggerEl) {
+    const modal = document.getElementById(modalId);
+    if (!modal) return;
+    if (activeModalId && activeModalId !== modalId) {
+      closeActiveModal(false);
+    }
+    modalPreviouslyFocused = triggerEl || document.activeElement;
+    activeModalId = modalId;
+    modal.hidden = false;
+    document.body.classList.add('no-scroll');
+
+    const panel = modal.querySelector('.de-modal-panel');
+    const focusables = getFocusableInContainer(modal);
+    const target = focusables[0] || panel;
+    if (target && typeof target.focus === 'function') {
+      window.setTimeout(() => target.focus(), 20);
+    }
+  }
+
+  function closeActiveModal(restoreFocus) {
+    if (!activeModalId) return;
+    const modal = document.getElementById(activeModalId);
+    if (modal) modal.hidden = true;
+    activeModalId = null;
+    if (!document.getElementById('app-shell')?.classList.contains('drawer-open')) {
+      document.body.classList.remove('no-scroll');
+    }
+    if (restoreFocus && modalPreviouslyFocused && typeof modalPreviouslyFocused.focus === 'function') {
+      modalPreviouslyFocused.focus();
+    }
+    modalPreviouslyFocused = null;
+  }
+
+  function setInlineFeedback(elId, message, variant) {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    if (!message) {
+      el.textContent = '';
+      el.hidden = true;
+      el.className = 'de-inline-feedback';
+      return;
+    }
+    el.textContent = String(message);
+    el.className = `de-inline-feedback${variant ? ` is-${variant}` : ''}`;
+    el.hidden = false;
+  }
+
+  function syncActiveModelAcrossUi(modelId) {
+    if (!modelId) return;
+    const selectEl = document.getElementById('model-select');
+    const inputEl = document.getElementById('model-combobox-input');
+    if (selectEl) {
+      const hasOption = Array.from(selectEl.options).some((opt) => opt.value === modelId);
+      if (!hasOption) {
+        const opt = document.createElement('option');
+        opt.value = modelId;
+        opt.textContent = modelId;
+        selectEl.prepend(opt);
+      }
+      selectEl.value = modelId;
+      selectEl.dataset.activeModel = modelId;
+    }
+    if (inputEl) {
+      inputEl.value = modelId;
+    }
+    safeStorageSet(STORAGE_KEYS.model, modelId);
+    updateTopModelBadge(modelId);
+  }
+
+  // --- 13.1 First-Run Hardware Onboarding Wizard ---
+  function renderHardwareTelemetry(hw) {
+    const cpuEl = document.getElementById('onboarding-hw-cpu');
+    const ramEl = document.getElementById('onboarding-hw-ram');
+    const gpuEl = document.getElementById('onboarding-hw-gpu');
+    const backendEl = document.getElementById('onboarding-hw-backend');
+    if (!hw) return;
+
+    if (cpuEl) {
+      const coreLabel = hw.physicalCores ? ` (${hw.physicalCores} cores)` : '';
+      cpuEl.textContent = `${hw.cpuModel || 'CPU local'}${coreLabel}`;
+    }
+    if (ramEl) {
+      ramEl.textContent = hw.totalRamMiB
+        ? formatMiBAsGiB(hw.totalRamMiB)
+        : 'Detecção via Desktop';
+    }
+    if (gpuEl) {
+      const gpus = Array.isArray(hw.gpus) ? hw.gpus : [];
+      if (gpus.length > 0) {
+        const primary = gpus[0];
+        const vram = primary.vramTotalMiB || primary.vramMiB || primary.vram_mib || 0;
+        gpuEl.textContent = vram > 0
+          ? `${primary.name || 'GPU'} (${formatMiBAsGiB(vram)})`
+          : (primary.name || 'GPU detectada');
+      } else {
+        gpuEl.textContent = hw.supported === false ? 'Indisponível no navegador' : 'CPU-only (sem GPU dedicada)';
+      }
+    }
+    if (backendEl) {
+      backendEl.textContent = String(hw.recommendedBackend || 'auto').toUpperCase();
+    }
+  }
+
+  function updateOnboardingInstallCta() {
+    const btn = document.getElementById('onboarding-install-btn');
+    if (!btn) return;
+    const bridge = getDesktopBridge();
+    const isDesk = Boolean(bridge && bridge.isDesktop());
+    const chosen = cachedCatalogEntries.find((m) => m.id === selectedOnboardingModelId);
+    const labelSpan = btn.querySelector('span') || btn;
+
+    if (!chosen) {
+      btn.disabled = true;
+      labelSpan.textContent = 'Selecione um modelo';
+      return;
+    }
+
+    btn.disabled = Boolean(activeDownloadModelId);
+    if (!isDesk) {
+      labelSpan.textContent = 'Selecionar modelo na barra';
+      return;
+    }
+
+    const st = getModelStatusDescriptor(chosen);
+    const reuseCheck = document.getElementById('onboarding-ollama-reuse');
+    const allowReuse = reuseCheck ? reuseCheck.checked : true;
+
+    if (st.key === 'Installed' || st.key === 'Active') {
+      labelSpan.textContent = 'Ativar modelo agora';
+    } else if (st.key === 'OllamaReusable' && allowReuse) {
+      labelSpan.textContent = 'Reusar blob Ollama (0-Copy) e ativar';
+    } else {
+      labelSpan.textContent = `Instalar e ativar (${formatBytesCompact(chosen.sizeBytes)})`;
+    }
+  }
+
+  function renderOnboardingTierCards() {
+    const listEl = document.getElementById('onboarding-tier-list');
+    if (!listEl) return;
+
+    const recommendedModelId =
+      (cachedHardwareProfile && cachedHardwareProfile.recommendedModelId) || '';
+    const recommendedTierId =
+      (cachedHardwareProfile && cachedHardwareProfile.recommendedTierId) || '';
+    const isModelRecommended = (model) => {
+      if (!model) return false;
+      if (recommendedModelId) {
+        return model.id === recommendedModelId;
+      }
+      if (recommendedTierId) {
+        return model.tier === recommendedTierId || model.id === recommendedTierId;
+      }
+      return model.id === 'eriktonon/deepseek-v4.1-flash-1017:9b';
+    };
+
+    if (!selectedOnboardingModelId && cachedCatalogEntries.length > 0) {
+      const rec =
+        cachedCatalogEntries.find((m) => isModelRecommended(m)) ||
+        cachedCatalogEntries[0];
+      selectedOnboardingModelId = rec ? rec.id : '';
+    }
+
+    const frag = document.createDocumentFragment();
+    cachedCatalogEntries.forEach((model) => {
+      const isSelected = model.id === selectedOnboardingModelId;
+      const isRecommended = isModelRecommended(model);
+      const compat = evaluateHardwareCompatibility(model, cachedHardwareProfile);
+      const status = getModelStatusDescriptor(model);
+
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = `onboarding-tier-card${isSelected ? ' is-selected' : ''}${isRecommended ? ' is-recommended' : ''}`;
+      card.setAttribute('role', 'radio');
+      card.setAttribute('aria-checked', isSelected ? 'true' : 'false');
+      card.setAttribute('data-onboarding-model-id', model.id);
+
+      const topRow = document.createElement('span');
+      topRow.className = 'onboarding-tier-top';
+
+      const nameWrap = document.createElement('span');
+      nameWrap.className = 'onboarding-tier-name-wrap';
+
+      const title = document.createElement('span');
+      title.className = 'onboarding-tier-name';
+      title.textContent = model.displayName || model.id;
+      nameWrap.appendChild(title);
+
+      const idCode = document.createElement('code');
+      idCode.className = 'onboarding-tier-id';
+      idCode.textContent = model.id;
+      nameWrap.appendChild(idCode);
+
+      const badgesWrap = document.createElement('span');
+      badgesWrap.className = 'onboarding-tier-badges';
+
+      if (isRecommended) {
+        const recPill = document.createElement('span');
+        recPill.className = 'de-pill de-pill-amber';
+        recPill.textContent = 'Recomendado';
+        badgesWrap.appendChild(recPill);
+      }
+
+      const stPill = document.createElement('span');
+      stPill.className = `de-pill ${status.pillClass}`;
+      stPill.textContent = status.label;
+      badgesWrap.appendChild(stPill);
+
+      topRow.appendChild(nameWrap);
+      topRow.appendChild(badgesWrap);
+
+      const metaRow = document.createElement('span');
+      metaRow.className = 'onboarding-tier-meta tabular-nums';
+      metaRow.textContent = `${formatBytesCompact(model.sizeBytes)} · RAM ${formatMiBAsGiB(model.minRamMiB)}${model.minVramMiB ? ` · VRAM ${formatMiBAsGiB(model.minVramMiB)}` : ' · CPU'} · ${compat.label}`;
+
+      card.appendChild(topRow);
+      card.appendChild(metaRow);
+      frag.appendChild(card);
+    });
+
+    listEl.replaceChildren(frag);
+    updateOnboardingInstallCta();
+  }
+
+  function selectOnboardingModel(modelId) {
+    if (!modelId) return;
+    selectedOnboardingModelId = modelId;
+    renderOnboardingTierCards();
+  }
+
+  async function openOnboardingModal(triggerEl) {
+    openModal('onboarding-modal', triggerEl);
+    setInlineFeedback('onboarding-feedback', '', '');
+    const bridge = getDesktopBridge();
+    if (!bridge) return;
+
+    const [hwResult, catalogResult] = await Promise.allSettled([
+      bridge.probeHardware(),
+      bridge.getModelCatalog()
+    ]);
+
+    const errors = [];
+    if (hwResult.status === 'fulfilled' && hwResult.value) {
+      cachedHardwareProfile = hwResult.value;
+      renderHardwareTelemetry(hwResult.value);
+    } else {
+      const hwErr = hwResult.status === 'rejected'
+        ? String((hwResult.reason && hwResult.reason.message) || hwResult.reason || 'Falha na sonda de hardware')
+        : 'Sonda de hardware indisponível';
+      errors.push(`Hardware: ${hwErr}`);
+      renderHardwareTelemetry({
+        supported: false,
+        cpuModel: 'Detecção indisponível',
+        physicalCores: 0,
+        totalRamMiB: 0,
+        gpus: [],
+        recommendedBackend: 'auto'
+      });
+    }
+
+    if (catalogResult.status === 'fulfilled' && catalogResult.value) {
+      cachedCatalogEntries = Array.isArray(catalogResult.value.catalog) ? catalogResult.value.catalog : [];
+      renderOnboardingTierCards();
+    } else {
+      const catErr = catalogResult.status === 'rejected'
+        ? String((catalogResult.reason && catalogResult.reason.message) || catalogResult.reason || 'Falha ao consultar catálogo')
+        : 'Catálogo vazio';
+      errors.push(`Catálogo: ${catErr}`);
+    }
+
+    if (errors.length > 0) {
+      setInlineFeedback(
+        'onboarding-feedback',
+        `Não foi possível consultar todos os dados locais (${errors.join(' · ')}).`,
+        'error'
+      );
+    } else if (!bridge.isDesktop()) {
+      setInlineFeedback(
+        'onboarding-feedback',
+        'Modo navegador Web detectado: você pode selecionar modelos já instalados no servidor local. Downloads GGUF automáticos e sonda de GPU operam no DeepEvil Desktop.',
+        'info'
+      );
+    }
+  }
+
+  async function handleOnboardingInstallOrActivate() {
+    const bridge = getDesktopBridge();
+    if (!bridge || !selectedOnboardingModelId) return;
+
+    const chosen = cachedCatalogEntries.find((m) => m.id === selectedOnboardingModelId);
+    if (!chosen) return;
+
+    if (!bridge.isDesktop()) {
+      syncActiveModelAcrossUi(chosen.id);
+      closeActiveModal(true);
+      const input = document.getElementById('question-input');
+      if (input) input.focus();
+      return;
+    }
+
+    const st = getModelStatusDescriptor(chosen);
+    const reuseCheck = document.getElementById('onboarding-ollama-reuse');
+    const allowReuse = reuseCheck ? reuseCheck.checked : true;
+    const progressPanel = document.getElementById('onboarding-progress-panel');
+    const stageEl = document.getElementById('onboarding-progress-stage');
+
+    setInlineFeedback('onboarding-feedback', '', '');
+
+    try {
+      if (st.key !== 'Installed' && st.key !== 'Active') {
+        activeDownloadModelId = chosen.id;
+        if (progressPanel) progressPanel.hidden = false;
+        if (stageEl) stageEl.textContent = allowReuse && st.key === 'OllamaReusable'
+          ? 'Verificando e vinculando blob Ollama (0-Copy)…'
+          : 'Iniciando download verificado…';
+        updateOnboardingInstallCta();
+
+        const installRes = await bridge.installModel(chosen.id, allowReuse);
+        if (installRes && installRes.ok === false) {
+          activeDownloadModelId = '';
+          updateOnboardingInstallCta();
+          setInlineFeedback('onboarding-feedback', installRes.error || 'Falha na instalação do modelo.', 'error');
+          return;
+        }
+      }
+
+      if (stageEl) stageEl.textContent = 'Ativando modelo no llama-server…';
+      await bridge.activateModel(chosen.id, { ctxSize: chosen.recommendedCtx });
+      await bridge.saveSettings({ onboardingCompleted: true }).catch(() => {});
+
+      const shell = document.getElementById('app-shell');
+      if (shell) shell.setAttribute('data-onboarding-completed', 'true');
+      activeDownloadModelId = '';
+      activeDownloadProgressByModel.delete(chosen.id);
+      if (progressPanel) progressPanel.hidden = true;
+
+      syncActiveModelAcrossUi(chosen.id);
+      await refreshOllamaModelsDropdown();
+      closeActiveModal(false);
+
+      const qInput = document.getElementById('question-input');
+      if (qInput) qInput.focus();
+    } catch (err) {
+      activeDownloadModelId = '';
+      updateOnboardingInstallCta();
+      setInlineFeedback(
+        'onboarding-feedback',
+        String((err && err.message) || err || 'Erro ao preparar o modelo selecionado.'),
+        'error'
+      );
+    }
+  }
+
+  async function handleOnboardingCancelDownload(keepPartial) {
+    const bridge = getDesktopBridge();
+    if (!bridge || !activeDownloadModelId) return;
+    const targetId = activeDownloadModelId;
+    try {
+      await bridge.cancelModelDownload(targetId, keepPartial);
+      activeDownloadModelId = '';
+      activeDownloadProgressByModel.delete(targetId);
+      const progressPanel = document.getElementById('onboarding-progress-panel');
+      if (progressPanel) progressPanel.hidden = true;
+      setInlineFeedback(
+        'onboarding-feedback',
+        keepPartial
+          ? 'Download pausado preservando o arquivo parcial (.part) para retomada.'
+          : 'Download cancelado e arquivo temporário removido.',
+        'info'
+      );
+      updateOnboardingInstallCta();
+      renderOnboardingTierCards();
+      renderModelManagerList();
+    } catch (err) {
+      setInlineFeedback('onboarding-feedback', String((err && err.message) || 'Falha ao cancelar download.'), 'error');
+    }
+  }
+
+  // --- 13.2 Seletor 5 Tiers eriktonon/* & Model Manager ---
+  function renderRuntimeStrip(runtimeStatus) {
+    const badgeEl = document.getElementById('mm-runtime-state-badge');
+    const metaEl = document.getElementById('mm-runtime-hardware-meta');
+    const unloadBtn = document.getElementById('mm-unload-vram-btn');
+    const bridge = getDesktopBridge();
+    const isDesk = Boolean(bridge && bridge.isDesktop());
+
+    if (unloadBtn) {
+      unloadBtn.disabled = !isDesk;
+      unloadBtn.title = isDesk
+        ? 'Encerrar llama-server imediatamente para liberar VRAM/RAM'
+        : 'Disponível no DeepEvil Desktop';
+    }
+
+    if (!runtimeStatus) return;
+    const state = String(runtimeStatus.llamaState || 'idle').toLowerCase();
+    const isActive = state === 'ready' || state === 'running';
+    if (badgeEl) {
+      badgeEl.textContent = isActive
+        ? `Ativo · ${runtimeStatus.activeBackend || 'local'}`
+        : state === 'loading'
+        ? 'Carregando modelo…'
+        : state === 'unloaded' || state === 'idle'
+        ? 'Em espera (VRAM liberada)'
+        : `Estado: ${state}`;
+      badgeEl.className = `de-pill ${isActive ? 'de-pill-ok' : state === 'loading' ? 'de-pill-warn' : 'de-pill-neutral'}`;
+    }
+
+    if (metaEl) {
+      const parts = [];
+      if (runtimeStatus.activeModelId) parts.push(runtimeStatus.activeModelId);
+      if (runtimeStatus.gpuLayers !== null && runtimeStatus.gpuLayers !== undefined) {
+        parts.push(`-ngl ${runtimeStatus.gpuLayers}`);
+      }
+      if (runtimeStatus.vramEstMiB) parts.push(`~${formatMiBAsGiB(runtimeStatus.vramEstMiB)} VRAM`);
+      if (Number.isFinite(Number(runtimeStatus.idleCountdownSecs)) && Number(runtimeStatus.idleCountdownSecs) > 0) {
+        parts.push(`auto-unload ${runtimeStatus.idleCountdownSecs}s`);
+      }
+      metaEl.textContent = parts.join(' · ') || 'Motor local pronto';
+    }
+  }
+
+  function setModelManagerTierFilter(tierKey) {
+    currentTierFilter = tierKey || 'all';
+    document.querySelectorAll('[data-mm-tier-filter]').forEach((tab) => {
+      const isActive = tab.getAttribute('data-mm-tier-filter') === currentTierFilter;
+      tab.classList.toggle('is-active', isActive);
+      tab.setAttribute('aria-selected', isActive ? 'true' : 'false');
+    });
+    renderModelManagerList();
+  }
+
+  function renderModelManagerList() {
+    const listEl = document.getElementById('mm-model-list');
+    if (!listEl) return;
+
+    const bridge = getDesktopBridge();
+    const isDesk = Boolean(bridge && bridge.isDesktop());
+    const activeModelFromSelect = document.getElementById('model-select')?.value || '';
+    const frag = document.createDocumentFragment();
+
+    const groups = currentTierFilter === 'all'
+      ? TIER_GROUP_ORDER
+      : TIER_GROUP_ORDER.filter((g) => g.key === currentTierFilter);
+
+    let totalRendered = 0;
+
+    groups.forEach((group) => {
+      const entries = cachedCatalogEntries.filter((m) => mapTierToGroupKey(m.tier) === group.key);
+      if (entries.length === 0) return;
+
+      const section = document.createElement('section');
+      section.className = 'mm-tier-group';
+      section.setAttribute('aria-label', group.title);
+
+      const groupHead = document.createElement('div');
+      groupHead.className = 'mm-tier-group-head';
+
+      const gTitle = document.createElement('h3');
+      gTitle.className = 'mm-tier-group-title';
+      gTitle.textContent = group.title;
+
+      const gSub = document.createElement('span');
+      gSub.className = 'mm-tier-group-sub';
+      gSub.textContent = group.subtitle;
+
+      groupHead.appendChild(gTitle);
+      groupHead.appendChild(gSub);
+      section.appendChild(groupHead);
+
+      entries.forEach((model) => {
+        totalRendered += 1;
+        const effectiveModel = {
+          ...model,
+          active: Boolean(model.active || (activeModelFromSelect && model.id === activeModelFromSelect))
+        };
+        const status = getModelStatusDescriptor(effectiveModel);
+        const compat = evaluateHardwareCompatibility(effectiveModel, cachedHardwareProfile);
+        const dlProgress = activeDownloadProgressByModel.get(model.id);
+
+        const row = document.createElement('article');
+        row.className = `mm-model-row${effectiveModel.active ? ' is-active-model' : ''}`;
+        row.setAttribute('data-model-row', model.id);
+
+        const infoCol = document.createElement('div');
+        infoCol.className = 'mm-model-info';
+
+        const nameLine = document.createElement('div');
+        nameLine.className = 'mm-model-name-line';
+
+        const nameEl = document.createElement('strong');
+        nameEl.className = 'mm-model-name';
+        nameEl.textContent = model.displayName || model.id;
+        nameLine.appendChild(nameEl);
+
+        if (model.flagship) {
+          const flagBadge = document.createElement('span');
+          flagBadge.className = 'de-pill de-pill-amber';
+          flagBadge.textContent = 'Flagship';
+          nameLine.appendChild(flagBadge);
+        }
+
+        const statusBadge = document.createElement('span');
+        statusBadge.className = `de-pill ${status.pillClass}`;
+        statusBadge.textContent = status.label;
+        nameLine.appendChild(statusBadge);
+
+        const idLine = document.createElement('div');
+        idLine.className = 'mm-model-id-line';
+        const codeEl = document.createElement('code');
+        codeEl.className = 'de-code-inline';
+        codeEl.textContent = model.id;
+        idLine.appendChild(codeEl);
+
+        const specsLine = document.createElement('div');
+        specsLine.className = 'mm-model-specs tabular-nums';
+        const ctxK = Math.round(Number(model.recommendedCtx || 16384) / 1024);
+        specsLine.textContent = `${formatBytesCompact(model.sizeBytes)} · RAM mín. ${formatMiBAsGiB(model.minRamMiB)}${model.minVramMiB ? ` · VRAM mín. ${formatMiBAsGiB(model.minVramMiB)}` : ' · CPU-only'} · Contexto ${ctxK}K`;
+
+        const compatPill = document.createElement('span');
+        compatPill.className = `mm-compat-tag is-${compat.level}`;
+        compatPill.textContent = compat.label;
+        specsLine.appendChild(document.createTextNode(' · '));
+        specsLine.appendChild(compatPill);
+
+        infoCol.appendChild(nameLine);
+        infoCol.appendChild(idLine);
+        infoCol.appendChild(specsLine);
+
+        if (dlProgress) {
+          const progWrap = document.createElement('div');
+          progWrap.className = 'mm-inline-progress';
+          const pct = dlProgress.bytesTotal > 0
+            ? Math.min(100, Math.round((dlProgress.bytesDone / dlProgress.bytesTotal) * 100))
+            : 0;
+          const bar = document.createElement('progress');
+          bar.className = 'de-progress-bar';
+          bar.max = 100;
+          bar.value = pct;
+          const cap = document.createElement('span');
+          cap.className = 'mm-inline-progress-text tabular-nums';
+          cap.textContent = `${dlProgress.stageLabel} · ${pct}% (${formatBytesCompact(dlProgress.bytesDone)} / ${formatBytesCompact(dlProgress.bytesTotal)})`;
+          progWrap.appendChild(bar);
+          progWrap.appendChild(cap);
+          infoCol.appendChild(progWrap);
+        }
+
+        const actionsCol = document.createElement('div');
+        actionsCol.className = 'mm-model-actions';
+
+        if (dlProgress) {
+          const cancelBtn = document.createElement('button');
+          cancelBtn.type = 'button';
+          cancelBtn.className = 'de-btn de-btn-danger de-btn-sm';
+          cancelBtn.setAttribute('data-mm-action', 'cancel');
+          cancelBtn.setAttribute('data-model-id', model.id);
+          cancelBtn.textContent = 'Cancelar';
+          actionsCol.appendChild(cancelBtn);
+        } else {
+          if (status.key === 'Active') {
+            const activeLbl = document.createElement('span');
+            activeLbl.className = 'mm-active-label';
+            activeLbl.textContent = 'Em uso';
+            actionsCol.appendChild(activeLbl);
+          } else if (status.key === 'Installed') {
+            const actBtn = document.createElement('button');
+            actBtn.type = 'button';
+            actBtn.className = 'de-btn de-btn-primary de-btn-sm';
+            actBtn.setAttribute('data-mm-action', 'activate');
+            actBtn.setAttribute('data-model-id', model.id);
+            actBtn.textContent = 'Ativar';
+            actionsCol.appendChild(actBtn);
+          } else if (status.key === 'OllamaReusable') {
+            const reuseBtn = document.createElement('button');
+            reuseBtn.type = 'button';
+            reuseBtn.className = 'de-btn de-btn-primary de-btn-sm';
+            reuseBtn.setAttribute('data-mm-action', isDesk ? 'install' : 'activate');
+            reuseBtn.setAttribute('data-model-id', model.id);
+            reuseBtn.textContent = isDesk ? 'Reusar 0-Copy' : 'Selecionar';
+            actionsCol.appendChild(reuseBtn);
+          } else {
+            const dlBtn = document.createElement('button');
+            dlBtn.type = 'button';
+            dlBtn.className = 'de-btn de-btn-secondary de-btn-sm';
+            dlBtn.setAttribute('data-mm-action', isDesk ? 'install' : 'activate');
+            dlBtn.setAttribute('data-model-id', model.id);
+            if (!isDesk) {
+              dlBtn.disabled = true;
+              dlBtn.title = 'Download GGUF gerenciado requer DeepEvil Desktop';
+            }
+            dlBtn.textContent = 'Instalar';
+            actionsCol.appendChild(dlBtn);
+          }
+
+          if (model.installed && !effectiveModel.active && isDesk) {
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'de-btn de-btn-ghost de-btn-sm';
+            delBtn.setAttribute('data-mm-action', 'delete');
+            delBtn.setAttribute('data-model-id', model.id);
+            delBtn.title = 'Remove apenas a cópia em deepevil/models sem alterar ~/.ollama/models/blobs';
+            delBtn.textContent = 'Remover cópia local';
+            actionsCol.appendChild(delBtn);
+          }
+        }
+
+        row.appendChild(infoCol);
+        row.appendChild(actionsCol);
+        section.appendChild(row);
+      });
+
+      frag.appendChild(section);
+    });
+
+    if (totalRendered === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'mm-empty-state';
+      empty.textContent = 'Nenhum modelo encontrado para o filtro selecionado.';
+      frag.appendChild(empty);
+    }
+
+    listEl.replaceChildren(frag);
+  }
+
+  async function openModelManagerModal(triggerEl) {
+    openModal('model-manager-modal', triggerEl);
+    setInlineFeedback('mm-feedback', '', '');
+    const bridge = getDesktopBridge();
+    if (!bridge) return;
+
+    const [hwResult, catalogResult, rtResult] = await Promise.allSettled([
+      cachedHardwareProfile ? Promise.resolve(cachedHardwareProfile) : bridge.probeHardware(),
+      bridge.getModelCatalog(),
+      bridge.getRuntimeStatus()
+    ]);
+
+    const errors = [];
+    if (hwResult.status === 'fulfilled' && hwResult.value) {
+      cachedHardwareProfile = hwResult.value;
+    } else if (hwResult.status === 'rejected') {
+      errors.push(`Hardware: ${String((hwResult.reason && hwResult.reason.message) || hwResult.reason)}`);
+    }
+
+    if (catalogResult.status === 'fulfilled' && catalogResult.value) {
+      cachedCatalogEntries = Array.isArray(catalogResult.value.catalog) ? catalogResult.value.catalog : [];
+    } else if (catalogResult.status === 'rejected') {
+      errors.push(`Catálogo: ${String((catalogResult.reason && catalogResult.reason.message) || catalogResult.reason)}`);
+    }
+
+    if (rtResult.status === 'fulfilled' && rtResult.value) {
+      cachedRuntimeStatus = rtResult.value;
+      renderRuntimeStrip(rtResult.value);
+    } else if (rtResult.status === 'rejected') {
+      errors.push(`Runtime: ${String((rtResult.reason && rtResult.reason.message) || rtResult.reason)}`);
+    }
+
+    renderModelManagerList();
+    if (errors.length > 0) {
+      setInlineFeedback('mm-feedback', `Falha parcial ao carregar dados do gerenciador (${errors.join(' · ')}).`, 'error');
+    }
+  }
+
+  async function handleModelManagerAction(action, modelId, buttonEl) {
+    const bridge = getDesktopBridge();
+    if (!bridge) return;
+    setInlineFeedback('mm-feedback', '', '');
+    if (buttonEl) buttonEl.disabled = true;
+
+    try {
+      if (action === 'install') {
+        activeDownloadModelId = modelId;
+        activeDownloadProgressByModel.set(modelId, {
+          stage: 'oci',
+          stageLabel: 'Iniciando download…',
+          bytesDone: 0,
+          bytesTotal: 0
+        });
+        renderModelManagerList();
+        const res = await bridge.installModel(modelId, true);
+        if (res && res.ok === false) {
+          activeDownloadModelId = '';
+          activeDownloadProgressByModel.delete(modelId);
+          setInlineFeedback('mm-feedback', res.error || 'Falha ao instalar modelo.', 'error');
+        } else {
+          activeDownloadModelId = '';
+          activeDownloadProgressByModel.delete(modelId);
+          setInlineFeedback('mm-feedback', `Modelo ${modelId} instalado e verificado via SHA-256.`, 'ok');
+        }
+      } else if (action === 'activate') {
+        const entry = cachedCatalogEntries.find((m) => m.id === modelId);
+        const res = await bridge.activateModel(modelId, entry ? { ctxSize: entry.recommendedCtx } : {});
+        if (res && res.ok === false) {
+          setInlineFeedback('mm-feedback', res.error || 'Falha ao ativar modelo.', 'error');
+        } else {
+          syncActiveModelAcrossUi(modelId);
+          setInlineFeedback('mm-feedback', `Modelo ativo alterado para ${modelId} sem reiniciar o app.`, 'ok');
+        }
+      } else if (action === 'cancel') {
+        await bridge.cancelModelDownload(modelId, false);
+        activeDownloadModelId = '';
+        activeDownloadProgressByModel.delete(modelId);
+        setInlineFeedback('mm-feedback', `Download de ${modelId} cancelado.`, 'info');
+      } else if (action === 'delete') {
+        const res = await bridge.deleteModel(modelId);
+        if (res && res.ok === false) {
+          setInlineFeedback('mm-feedback', res.error || 'Não foi possível remover a cópia local.', 'error');
+        } else {
+          setInlineFeedback('mm-feedback', `Cópia local de ${modelId} removida (cache ~/.ollama preservado).`, 'info');
+        }
+      }
+
+      const [catalogRes, rtStatus] = await Promise.all([
+        bridge.getModelCatalog(),
+        bridge.getRuntimeStatus()
+      ]);
+      cachedCatalogEntries = Array.isArray(catalogRes?.catalog) ? catalogRes.catalog : cachedCatalogEntries;
+      cachedRuntimeStatus = rtStatus;
+      renderRuntimeStrip(rtStatus);
+      renderModelManagerList();
+      await refreshOllamaModelsDropdown();
+    } catch (err) {
+      setInlineFeedback('mm-feedback', String((err && err.message) || err || 'Operação falhou.'), 'error');
+    } finally {
+      if (buttonEl && document.body.contains(buttonEl)) {
+        buttonEl.disabled = false;
+      }
+    }
+  }
+
+  async function handleUnloadVramNow() {
+    const bridge = getDesktopBridge();
+    if (!bridge) return;
+    setInlineFeedback('mm-feedback', '', '');
+    try {
+      const res = await bridge.unloadLlmNow();
+      if (res && res.ok === false) {
+        setInlineFeedback('mm-feedback', res.error || 'Descarregamento indisponível neste modo.', 'info');
+        return;
+      }
+      const rtStatus = await bridge.getRuntimeStatus();
+      cachedRuntimeStatus = rtStatus;
+      renderRuntimeStrip(rtStatus);
+      setInlineFeedback('mm-feedback', 'VRAM descarregada com sucesso. O modelo será recarregado automaticamente na próxima pesquisa.', 'ok');
+    } catch (err) {
+      setInlineFeedback('mm-feedback', String((err && err.message) || 'Falha ao descarregar VRAM.'), 'error');
+    }
+  }
+
+  function showRuntimeOomAlert(eventPayload) {
+    const msg = String(
+      (eventPayload && eventPayload.message) ||
+      'Memória de GPU (VRAM) insuficiente para o tier atual. Camadas GPU foram reduzidas automaticamente (ERR_LLAMA_OOM_FALLBACK).'
+    );
+    const gpuInfo = eventPayload && eventPayload.gpuLayers !== undefined
+      ? ` (-ngl ${eventPayload.gpuLayers})`
+      : '';
+    const fullText = `${msg}${gpuInfo}`;
+
+    const banner = document.getElementById('runtime-alert-banner');
+    if (banner) {
+      const textSpan = document.createElement('span');
+      textSpan.className = 'runtime-alert-text';
+      textSpan.textContent = fullText;
+
+      const actions = document.createElement('div');
+      actions.className = 'runtime-alert-actions';
+
+      const switchBtn = document.createElement('button');
+      switchBtn.type = 'button';
+      switchBtn.className = 'de-btn de-btn-secondary de-btn-sm';
+      switchBtn.setAttribute('data-open-model-manager', '1');
+      switchBtn.textContent = 'Trocar tier';
+
+      const dismissBtn = document.createElement('button');
+      dismissBtn.type = 'button';
+      dismissBtn.className = 'de-btn de-btn-ghost de-btn-sm';
+      dismissBtn.setAttribute('data-dismiss-runtime-alert', '1');
+      dismissBtn.textContent = 'Dispensar';
+
+      actions.appendChild(switchBtn);
+      actions.appendChild(dismissBtn);
+      banner.replaceChildren(textSpan, actions);
+      banner.hidden = false;
+    }
+
+    const mmAlert = document.getElementById('mm-oom-alert');
+    if (mmAlert) {
+      mmAlert.textContent = fullText;
+      mmAlert.hidden = false;
+    }
+  }
+
+  function handleDownloadProgressEvent(payload) {
+    if (!payload || !payload.modelId) return;
+    const stageMap = {
+      oci: 'Baixando via OCI Registry…',
+      hf: 'Baixando via Hugging Face (fallback)…',
+      'ollama-reuse': 'Reutilizando blob local do Ollama (0-Copy)…',
+      'verifying-sha256': 'Verificando SHA-256…',
+      ready: 'Integridade verificada — pronto para ativar',
+      error: payload.message || 'Erro no download do modelo'
+    };
+    const stage = String(payload.stage || 'oci');
+    const stageLabel = stageMap[stage] || stage;
+    const bytesDone = Number(payload.bytesDone || 0);
+    const bytesTotal = Number(payload.bytesTotal || 0);
+    const pct = bytesTotal > 0 ? Math.min(100, Math.round((bytesDone / bytesTotal) * 100)) : (stage === 'ready' ? 100 : 0);
+
+    if (stage === 'ready' || stage === 'error') {
+      activeDownloadProgressByModel.delete(payload.modelId);
+      if (activeDownloadModelId === payload.modelId) {
+        activeDownloadModelId = '';
+      }
+    } else {
+      activeDownloadModelId = payload.modelId;
+      activeDownloadProgressByModel.set(payload.modelId, {
+        stage,
+        stageLabel,
+        bytesDone,
+        bytesTotal,
+        speedBps: Number(payload.speedBps || 0),
+        etaSecs: Number(payload.etaSecs || 0)
+      });
+    }
+
+    // Atualiza painel do Onboarding Wizard se visível
+    const progressPanel = document.getElementById('onboarding-progress-panel');
+    if (progressPanel && !progressPanel.hidden) {
+      const stageEl = document.getElementById('onboarding-progress-stage');
+      const pctEl = document.getElementById('onboarding-progress-pct');
+      const barEl = document.getElementById('onboarding-progress-bar');
+      const metricsEl = document.getElementById('onboarding-progress-metrics');
+
+      if (stageEl) stageEl.textContent = stageLabel;
+      if (pctEl) pctEl.textContent = `${pct}%`;
+      if (barEl) barEl.value = pct;
+      if (metricsEl) {
+        const parts = [`${formatBytesCompact(bytesDone)} / ${formatBytesCompact(bytesTotal)}`];
+        if (payload.speedBps) parts.push(formatSpeedBps(payload.speedBps));
+        const eta = formatEtaSeconds(payload.etaSecs);
+        if (eta) parts.push(eta);
+        metricsEl.textContent = parts.join(' · ');
+      }
+    }
+
+    if (activeModalId === 'model-manager-modal') {
+      renderModelManagerList();
+    }
+  }
+
+  function handleRuntimeStateEvent(payload) {
+    if (!payload) return;
+    const st = String(payload.state || '').toLowerCase();
+    if (
+      payload.code === 'ERR_LLAMA_OOM_FALLBACK' ||
+      payload.code === 'ERR_LLAMA_GPU_UNAVAILABLE' ||
+      st === 'oom_fallback' ||
+      st === 'oom-fallback' ||
+      st === 'cpu-fallback'
+    ) {
+      showRuntimeOomAlert(payload);
+    }
+    if (st === 'provisioning' && payload.message) {
+      const stageEl = document.getElementById('onboarding-progress-stage');
+      if (activeModalId === 'onboarding-modal' && stageEl) {
+        stageEl.textContent = String(payload.message);
+      } else if (activeModalId === 'model-manager-modal') {
+        setInlineFeedback('mm-feedback', String(payload.message), 'info');
+      } else {
+        showComposerError(String(payload.message));
+      }
+    }
+    if (activeModalId === 'model-manager-modal') {
+      const bridge = getDesktopBridge();
+      if (bridge) {
+        bridge.getRuntimeStatus().then((rt) => {
+          cachedRuntimeStatus = rt;
+          renderRuntimeStrip(rt);
+        }).catch(() => {});
+      }
+    }
+  }
+
+  // --- 13.3 Split-View Source Reader + "Perguntar sobre esta página" + Janela Auxiliar ---
+  function isSourceReaderOpen() {
+    const panel = document.getElementById('source-reader-panel');
+    return Boolean(panel && !panel.hidden);
+  }
+
+  function closeSourceReader(restoreFocus) {
+    const panel = document.getElementById('source-reader-panel');
+    const shell = document.getElementById('app-shell');
+    const frame = document.getElementById('reader-sandbox-frame');
+    if (panel) panel.hidden = true;
+    if (shell) shell.classList.remove('reader-open');
+    if (frame) frame.removeAttribute('srcdoc');
+    activeReaderSource = null;
+
+    if (restoreFocus && readerPreviouslyFocused && typeof readerPreviouslyFocused.focus === 'function') {
+      readerPreviouslyFocused.focus();
+    }
+    readerPreviouslyFocused = null;
+  }
+
+  async function openSourceReader(dbSourceId, triggerEl) {
+    const panel = document.getElementById('source-reader-panel');
+    const shell = document.getElementById('app-shell');
+    const statusEl = document.getElementById('reader-status');
+    const frame = document.getElementById('reader-sandbox-frame');
+    const titleEl = document.getElementById('reader-title');
+    const domainEl = document.getElementById('reader-domain');
+    const badgeEl = document.getElementById('reader-citation-badge');
+    const wordsEl = document.getElementById('reader-word-count');
+    const extBtn = document.getElementById('reader-open-external-btn');
+    const askFeedback = document.getElementById('reader-ask-feedback');
+
+    if (!panel || !frame) return;
+
+    readerPreviouslyFocused = triggerEl || document.activeElement;
+    panel.hidden = false;
+    if (shell) shell.classList.add('reader-open');
+    if (askFeedback) {
+      askFeedback.textContent = '';
+      askFeedback.hidden = true;
+    }
+    if (statusEl) {
+      statusEl.textContent = 'Carregando trecho sanitizado da fonte…';
+      statusEl.hidden = false;
+    }
+    if (extBtn) extBtn.disabled = true;
+    frame.removeAttribute('srcdoc');
+
+    try {
+      const res = await fetch(`/api/sources/${encodeURIComponent(String(dbSourceId))}/reader`, {
+        headers: { Accept: 'application/json' }
+      });
+      const data = await res.json();
+      if (!res.ok || !data || !data.ok) {
+        if (statusEl) {
+          statusEl.textContent = (data && data.error) || 'Não foi possível carregar esta fonte.';
+          statusEl.hidden = false;
+        }
+        return;
+      }
+
+      activeReaderSource = {
+        id: data.id,
+        turnId: data.turnId,
+        url: data.url,
+        title: data.title,
+        domain: data.domain
+      };
+
+      if (badgeEl) badgeEl.textContent = `[${data.citationIndex || 1}]`;
+      if (domainEl) domainEl.textContent = data.domain || 'fonte';
+      if (wordsEl) wordsEl.textContent = `${Number(data.wordCount || 0)} palavras`;
+      if (titleEl) titleEl.textContent = data.title || data.domain || 'Fonte verificada';
+      if (extBtn) extBtn.disabled = !data.url || data.url === '#';
+      if (statusEl) statusEl.hidden = true;
+
+      frame.srcdoc = String(data.sandboxSrcdoc || '');
+
+      const closeBtn = document.getElementById('reader-close-btn');
+      if (closeBtn && typeof closeBtn.focus === 'function') {
+        window.setTimeout(() => closeBtn.focus(), 20);
+      }
+    } catch (_) {
+      if (statusEl) {
+        statusEl.textContent = 'Erro de rede ao carregar a prévia isolada da fonte.';
+        statusEl.hidden = false;
+      }
+    }
+  }
+
+  async function handleOpenAuxiliaryReaderWindow() {
+    if (!activeReaderSource || !activeReaderSource.url || activeReaderSource.url === '#') return;
+    const bridge = getDesktopBridge();
+    if (bridge) {
+      await bridge.openAuxiliaryReaderWindow(activeReaderSource.url, activeReaderSource.title);
+    } else {
+      window.open(activeReaderSource.url, '_blank', 'noopener,noreferrer');
+    }
+  }
+
+  function bindReaderAskForm() {
+    const form = document.getElementById('reader-ask-form');
+    if (!form || form.dataset.readerAskBound) return;
+    form.dataset.readerAskBound = '1';
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const input = document.getElementById('reader-ask-input');
+      const submitBtn = document.getElementById('reader-ask-submit');
+      const feedback = document.getElementById('reader-ask-feedback');
+      const question = input ? input.value.trim() : '';
+
+      if (!activeReaderSource || !activeReaderSource.id) {
+        if (feedback) {
+          feedback.textContent = 'Abra uma fonte antes de perguntar sobre ela.';
+          feedback.hidden = false;
+        }
+        return;
+      }
+      if (!question) {
+        if (feedback) {
+          feedback.textContent = 'Digite uma pergunta sobre esta página.';
+          feedback.hidden = false;
+        }
+        if (input) input.focus();
+        return;
+      }
+
+      if (submitBtn) submitBtn.disabled = true;
+      if (feedback) {
+        feedback.textContent = 'Criando análise ancorada nesta página…';
+        feedback.hidden = false;
+      }
+
+      try {
+        const convId = document.getElementById('active-conversation-id')?.value || '';
+        const model = document.getElementById('model-select')?.value || '';
+        const searchLang = document.getElementById('lang-select')?.value || 'pt-BR';
+        const focusMode = document.getElementById('focus-select')?.value || 'web';
+        const searchScope = document.getElementById('scope-select')?.value || 'global';
+
+        const prep = await ensureDesktopLlmReadyForInference(model, (msg) => {
+          if (feedback && msg) {
+            feedback.textContent = msg;
+            feedback.hidden = false;
+          }
+        });
+        if (!prep || !prep.ok) {
+          if (feedback) {
+            feedback.textContent = (prep && prep.error) || 'Ative um modelo local antes de perguntar sobre esta página.';
+            feedback.hidden = false;
+          }
+          return;
+        }
+
+        const res = await fetch(`/api/sources/${encodeURIComponent(String(activeReaderSource.id))}/ask`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({
+            question,
+            conversationId: convId || undefined,
+            model: prep.modelId || model,
+            searchLang,
+            focusMode,
+            searchScope
+          })
+        });
+        const data = await res.json();
+
+        if (!res.ok || !data || !data.ok) {
+          if (feedback) {
+            feedback.textContent = (data && data.error) || 'Não foi possível enviar a pergunta.';
+            feedback.hidden = false;
+          }
+          return;
+        }
+
+        const turnsEl = document.getElementById('conversation-turns');
+        if (turnsEl && data.turnHtml) {
+          const parsed = new window.DOMParser().parseFromString(data.turnHtml, 'text/html');
+          const turnArticle = parsed.body.querySelector('article.turn-card');
+          if (turnArticle) {
+            turnsEl.appendChild(document.importNode(turnArticle, true));
+          }
+        }
+
+        const emptyHero = document.getElementById('empty-hero');
+        if (emptyHero) emptyHero.remove();
+        const heroSuggestions = document.getElementById('hero-suggestions');
+        if (heroSuggestions) heroSuggestions.remove();
+
+        const stageShell = document.getElementById('stage-shell');
+        if (stageShell) {
+          stageShell.classList.remove('stage-empty');
+          stageShell.classList.add('stage-thread');
+        }
+
+        const convInput = document.getElementById('active-conversation-id');
+        if (convInput && data.conversationId) {
+          convInput.value = String(data.conversationId);
+        }
+        if (data.conversationId && window.history && typeof window.history.pushState === 'function') {
+          window.history.pushState({}, '', `/c/${data.conversationId}`);
+        }
+
+        if (input) input.value = '';
+        if (feedback) {
+          feedback.textContent = 'Pergunta enviada com isolamento anti-prompt-injection.';
+          feedback.hidden = false;
+        }
+
+        if (data.turnId) {
+          connectTurnStream(String(data.turnId), { shouldScroll: true });
+        }
+      } catch (_) {
+        if (feedback) {
+          feedback.textContent = 'Erro de rede ao consultar esta página.';
+          feedback.hidden = false;
+        }
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
+    });
+  }
+
+  // --- 13.4 Settings UI Modal (0600 + Web/Headless degradation) ---
+  function renderSecretsSummary(secrets) {
+    const container = document.getElementById('settings-secrets-summary');
+    if (!container) return;
+
+    const entries = [
+      { label: 'Brave Search', info: secrets && secrets.braveApiKey },
+      { label: 'OpenAI', info: secrets && secrets.openaiApiKey },
+      { label: 'Anthropic', info: secrets && secrets.anthropicApiKey }
+    ];
+
+    const frag = document.createDocumentFragment();
+    entries.forEach((item) => {
+      const pill = document.createElement('span');
+      const configured = Boolean(item.info && item.info.configured);
+      pill.className = `de-pill ${configured ? 'de-pill-ok' : 'de-pill-neutral'}`;
+      pill.textContent = configured ? `${item.label}: ***` : `${item.label}: não configurada`;
+      frag.appendChild(pill);
+    });
+    container.replaceChildren(frag);
+  }
+
+  async function openSettingsModal(triggerEl) {
+    openModal('settings-modal', triggerEl);
+    setInlineFeedback('settings-feedback', '', '');
+    const bridge = getDesktopBridge();
+    if (!bridge) return;
+
+    const isDesk = bridge.isDesktop();
+    const desktopBadge = document.getElementById('settings-desktop-mode-badge');
+    const backendEl = document.getElementById('setting-llm-backend');
+    const gpuLayersEl = document.getElementById('setting-llm-gpuLayers');
+    const modelsDirEl = document.getElementById('setting-storage-modelsDir');
+
+    if (desktopBadge) {
+      desktopBadge.textContent = isDesk ? 'Desktop IPC' : 'Modo Web (somente leitura)';
+      desktopBadge.className = `de-pill ${isDesk ? 'de-pill-ok' : 'de-pill-neutral'}`;
+    }
+    [backendEl, gpuLayersEl, modelsDirEl].forEach((el) => {
+      if (el) el.disabled = !isDesk;
+    });
+
+    try {
+      const res = await bridge.readSettings();
+      if (!res || !res.ok || !res.settings) {
+        setInlineFeedback('settings-feedback', (res && res.error) || 'Não foi possível carregar configurações.', 'error');
+        return;
+      }
+
+      const cfg = res.settings;
+      const langEl = document.getElementById('setting-ui-language');
+      const focusEl = document.getElementById('setting-ui-defaultFocus');
+      const scopeEl = document.getElementById('setting-ui-defaultScope');
+      const trayEl = document.getElementById('setting-ui-minimizeToTray');
+      const idleEl = document.getElementById('setting-llm-idleUnloadSecs');
+      const lpEl = document.getElementById('setting-extraction-lightpandaEnabled');
+      const qdEl = document.getElementById('setting-memory-qdrantEnabled');
+
+      if (langEl && cfg.ui && cfg.ui.language) langEl.value = cfg.ui.language;
+      if (focusEl && cfg.ui && cfg.ui.defaultFocus) focusEl.value = cfg.ui.defaultFocus;
+      if (scopeEl && cfg.ui && cfg.ui.defaultScope) scopeEl.value = cfg.ui.defaultScope;
+      if (trayEl && cfg.ui) trayEl.checked = Boolean(cfg.ui.minimizeToTray);
+      if (idleEl && cfg.llm && cfg.llm.idleUnloadSecs !== undefined) {
+        const strVal = String(cfg.llm.idleUnloadSecs);
+        if (Array.from(idleEl.options).some((o) => o.value === strVal)) {
+          idleEl.value = strVal;
+        }
+      }
+      if (lpEl && cfg.extraction) lpEl.checked = Boolean(cfg.extraction.lightpandaEnabled);
+      if (qdEl && cfg.memory) qdEl.checked = Boolean(cfg.memory.qdrantEnabled);
+
+      if (backendEl && cfg.llm && cfg.llm.backend) backendEl.value = cfg.llm.backend;
+      if (gpuLayersEl && cfg.llm && cfg.llm.gpuLayers !== undefined) {
+        gpuLayersEl.value = String(cfg.llm.gpuLayers);
+      }
+      if (modelsDirEl && cfg.storage) {
+        modelsDirEl.value = cfg.storage.modelsDir ? String(cfg.storage.modelsDir) : '';
+      }
+
+      renderSecretsSummary(res.secrets || {});
+    } catch (_) {
+      setInlineFeedback('settings-feedback', 'Falha ao carregar configurações atuais.', 'error');
+    }
+  }
+
+  function bindSettingsForm() {
+    const form = document.getElementById('settings-form');
+    if (!form || form.dataset.settingsBound) return;
+    form.dataset.settingsBound = '1';
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const bridge = getDesktopBridge();
+      if (!bridge) return;
+
+      const saveBtn = document.getElementById('settings-save-btn');
+      if (saveBtn) saveBtn.disabled = true;
+      setInlineFeedback('settings-feedback', 'Salvando configurações…', 'info');
+
+      const langVal = document.getElementById('setting-ui-language')?.value || 'pt-BR';
+      const focusVal = document.getElementById('setting-ui-defaultFocus')?.value || 'web';
+      const scopeVal = document.getElementById('setting-ui-defaultScope')?.value || 'global';
+      const trayVal = Boolean(document.getElementById('setting-ui-minimizeToTray')?.checked);
+      const idleVal = Number.parseInt(document.getElementById('setting-llm-idleUnloadSecs')?.value || '300', 10);
+      const lpVal = Boolean(document.getElementById('setting-extraction-lightpandaEnabled')?.checked);
+      const qdVal = Boolean(document.getElementById('setting-memory-qdrantEnabled')?.checked);
+
+      const patch = {
+        ui: {
+          language: langVal,
+          defaultFocus: focusVal,
+          defaultScope: scopeVal,
+          minimizeToTray: trayVal
+        },
+        llm: {
+          idleUnloadSecs: Number.isFinite(idleVal) ? idleVal : 300
+        },
+        extraction: {
+          lightpandaEnabled: lpVal
+        },
+        memory: {
+          qdrantEnabled: qdVal
+        }
+      };
+
+      if (bridge.isDesktop()) {
+        const backendVal = document.getElementById('setting-llm-backend')?.value || 'auto';
+        const gpuLayersRaw = String(document.getElementById('setting-llm-gpuLayers')?.value || 'auto').trim();
+        const modelsDirRaw = String(document.getElementById('setting-storage-modelsDir')?.value || '').trim();
+        patch.llm.backend = backendVal;
+        patch.llm.gpuLayers = /^\d+$/.test(gpuLayersRaw) ? Number.parseInt(gpuLayersRaw, 10) : 'auto';
+        if (modelsDirRaw) {
+          patch.storage = { modelsDir: modelsDirRaw };
+        }
+      }
+
+      try {
+        const res = await bridge.saveSettings(patch);
+        if (!res || !res.ok) {
+          setInlineFeedback('settings-feedback', (res && res.error) || 'Não foi possível salvar configurações.', 'error');
+          return;
+        }
+
+        // Aplica imediatamente nos seletores do composer
+        safeStorageSet(STORAGE_KEYS.lang, langVal);
+        safeStorageSet(STORAGE_KEYS.focus, focusVal);
+        safeStorageSet(STORAGE_KEYS.scope, scopeVal);
+        syncPersistentControls(document);
+
+        setInlineFeedback('settings-feedback', 'Configurações salvas atomicamente em config.json (0600).', 'ok');
+      } catch (err) {
+        setInlineFeedback('settings-feedback', String((err && err.message) || 'Erro ao salvar configurações.'), 'error');
+      } finally {
+        if (saveBtn) saveBtn.disabled = false;
+      }
+    });
+  }
+
+  function initDesktopUxBridge() {
+    const bridge = getDesktopBridge();
+    bindReaderAskForm();
+    bindSettingsForm();
+
+    const reuseCheck = document.getElementById('onboarding-ollama-reuse');
+    if (reuseCheck && !reuseCheck.dataset.reuseBound) {
+      reuseCheck.dataset.reuseBound = '1';
+      reuseCheck.addEventListener('change', updateOnboardingInstallCta);
+    }
+
+    if (!bridge) return;
+    bridge.onDownloadProgress(handleDownloadProgressEvent);
+    bridge.onRuntimeState(handleRuntimeStateEvent);
+
+    // First-Run Onboarding automático apenas em Desktop Mode quando onboardingCompleted === false
+    const shell = document.getElementById('app-shell');
+    const onboardingDone = shell && shell.getAttribute('data-onboarding-completed') === 'true';
+    const dismissed = safeStorageGet('deepevil_onboarding_dismissed') === '1';
+    if (bridge.isDesktop() && !onboardingDone && !dismissed) {
+      window.setTimeout(() => {
+        openOnboardingModal(null);
+      }, 150);
+    }
+  }
+
   document.addEventListener('DOMContentLoaded', () => {
     applyDesktopSidebarState();
     bindSidebarSearch();
@@ -1550,6 +3262,7 @@
     syncPersistentControls(document);
     refreshOllamaModelsDropdown();
     ensureLiveStreamsConnected(document);
+    initDesktopUxBridge();
   });
 
   document.body.addEventListener('htmx:afterSwap', (event) => {

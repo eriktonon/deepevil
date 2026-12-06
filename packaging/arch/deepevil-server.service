@@ -1,0 +1,40 @@
+[Unit]
+Description=DeepEvil v2.0 Sovereign AI Research Engine Daemon
+Documentation=https://github.com/eriktonon/deepevil
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/usr/lib/deepevil
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=3000
+Environment=DEEPEVIL_NO_DOTENV=1
+Environment=QDRANT_ENABLED=false
+ExecStart=/usr/bin/deepevil-server start
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=10
+
+# Hardening (AD-8 / INFRA-03 / MEDIA-INFRA-01)
+# Note: V8 JIT requires writable+executable anonymous mappings, so MDWE is omitted.
+# XDG user directories are explicitly granted writable 0700 access under ProtectSystem=strict.
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+StateDirectory=deepevil
+StateDirectoryMode=0700
+ConfigurationDirectory=deepevil
+ConfigurationDirectoryMode=0700
+CacheDirectory=deepevil
+CacheDirectoryMode=0700
+PrivateTmp=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=default.target

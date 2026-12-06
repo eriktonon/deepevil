@@ -270,7 +270,7 @@ async function resolveDirectUrlAndGitCandidates(query, { httpRequest = request, 
           buildRequestOpts(httpRequest, {
             method: 'GET',
             headers: {
-              'User-Agent': 'DeepEvil/1.0 (Global Research Engine)',
+              'User-Agent': 'DeepEvil/2.0 (Sovereign Research Engine)',
               'Accept': 'application/vnd.github+json'
             },
             headersTimeout: timeoutMs,
@@ -340,7 +340,7 @@ async function resolveWikipediaEnglishConcepts(query, { httpRequest = request, t
       buildRequestOpts(httpRequest, {
         method: 'GET',
         headers: {
-          'User-Agent': 'DeepEvil/1.0 (Global Research Engine)',
+          'User-Agent': 'DeepEvil/2.0 (Sovereign Research Engine)',
           'Accept-Language': GLOBAL_ACCEPT_LANGUAGE
         },
         headersTimeout: timeoutMs,
@@ -402,7 +402,7 @@ async function searchCrossRefAcademicFallback(cleanQuery, {
       buildRequestOpts(httpRequest, {
         method: 'GET',
         headers: {
-          'User-Agent': 'DeepEvil/1.0 (https://github.com/eriktonon/deep-evil; mailto:research@deepevil.org)',
+          'User-Agent': 'DeepEvil/2.0 (Sovereign Research Engine)',
           'Accept': 'application/json'
         },
         headersTimeout: timeoutMs,
@@ -519,7 +519,7 @@ async function searchOpenAlexGlobal(query, {
       buildRequestOpts(httpRequest, {
         method: 'GET',
         headers: {
-          'User-Agent': 'DeepEvil/1.0 (https://github.com/eriktonon/deep-evil; mailto:research@deepevil.org)',
+          'User-Agent': 'DeepEvil/2.0 (Sovereign Research Engine)',
           'Accept': 'application/json'
         },
         headersTimeout: timeoutMs,
@@ -707,7 +707,7 @@ async function searchYandexRussia(query, {
         buildRequestOpts(httpRequest, {
           method: 'GET',
           headers: {
-            'User-Agent': 'DeepEvil-Homelab-Search/2.0',
+            'User-Agent': 'DeepEvil/2.0 (Sovereign Research Engine)',
             'Accept': 'application/xml, text/xml'
           },
           headersTimeout: timeoutMs,
@@ -982,7 +982,7 @@ async function searchWikipediaByLang(query, lang = 'en', {
           buildRequestOpts(httpRequest, {
             method: 'GET',
             headers: {
-              'User-Agent': 'DeepEvil/1.0 (https://github.com/eriktonon/deep-evil; mailto:research@deepevil.org)',
+              'User-Agent': 'DeepEvil/2.0 (Sovereign Research Engine)',
               'Accept': 'application/json',
               'Accept-Language': GLOBAL_ACCEPT_LANGUAGE
             },
@@ -1329,7 +1329,7 @@ async function resolveCanonicalEntityFromWebAndWiki(rawQuery, poles, webItems = 
           buildRequestOpts(httpRequest, {
             method: 'GET',
             headers: {
-              'User-Agent': 'DeepEvil/1.0 (Global Research Engine)',
+              'User-Agent': 'DeepEvil/2.0 (Sovereign Research Engine)',
               'Accept': 'application/json'
             },
             headersTimeout: timeoutMs,
@@ -1476,7 +1476,7 @@ async function searchArxivGlobal(query, { httpRequest = request, timeoutMs = 350
       apiUrl,
       buildRequestOpts(httpRequest, {
         method: 'GET',
-        headers: { 'User-Agent': 'DeepEvil/1.0 (Global Research Engine)' },
+        headers: { 'User-Agent': 'DeepEvil/2.0 (Sovereign Research Engine)' },
         headersTimeout: timeoutMs,
         bodyTimeout: timeoutMs,
         signal
@@ -1528,7 +1528,7 @@ async function searchHackerNewsGlobal(query, { httpRequest = request, timeoutMs 
       buildRequestOpts(httpRequest, {
         method: 'GET',
         headers: {
-          'User-Agent': 'DeepEvil/1.0 (Global Research Engine)',
+          'User-Agent': 'DeepEvil/2.0 (Sovereign Research Engine)',
           'Accept': 'application/json'
         },
         headersTimeout: timeoutMs,
@@ -1575,7 +1575,7 @@ async function searchGitHubGlobal(query, { httpRequest = request, timeoutMs = 32
       buildRequestOpts(httpRequest, {
         method: 'GET',
         headers: {
-          'User-Agent': 'DeepEvil/1.0 (Global Research Engine)',
+          'User-Agent': 'DeepEvil/2.0 (Sovereign Research Engine)',
           'Accept': 'application/vnd.github+json'
         },
         headersTimeout: timeoutMs,
@@ -1718,6 +1718,99 @@ async function searchBingHtml(query, {
   }
 }
 
+function decodeXmlEntities(raw = '') {
+  return String(raw || '')
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&apos;/g, "'")
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Busca keyless leve via feed RSS público do Bing (`format=rss`, ~5 KB XML, sem JS/CAPTCHA),
+ * protegida por `passesStrictTokenOverlap` para descartar respostas envenenadas ou truncadas.
+ */
+async function searchBingRss(query, {
+  httpRequest = request,
+  timeoutMs = 3000,
+  count = MAX_RESULTS,
+  searchScope = 'global',
+  searchLang = 'pt-BR',
+  signal = null
+} = {}) {
+  if (signal?.aborted) return [];
+  const rawQuery = String(query || '').trim();
+  if (!rawQuery) return [];
+
+  const effectiveScope = normalizeSearchScope(searchScope);
+  const usePtBr = effectiveScope === 'brazil' || (effectiveScope !== 'external' && String(searchLang || '').toLowerCase().startsWith('pt'));
+  const url = new URL(BING_HTML_ENDPOINT);
+  url.searchParams.set('q', rawQuery);
+  url.searchParams.set('format', 'rss');
+  url.searchParams.set('adlt', 'off');
+  url.searchParams.set('setmkt', usePtBr ? 'pt-BR' : 'en-US');
+  url.searchParams.set('setlang', usePtBr ? 'pt-BR' : 'en-US');
+
+  try {
+    const response = await httpRequest(
+      url.toString(),
+      buildRequestOpts(httpRequest, {
+        method: 'GET',
+        headers: {
+          'User-Agent': 'DeepEvil/2.0 (Sovereign Research Engine)',
+          'Accept': 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.5',
+          'Accept-Language': usePtBr ? 'pt-BR,pt;q=0.9,en;q=0.7' : GLOBAL_ACCEPT_LANGUAGE
+        },
+        headersTimeout: timeoutMs,
+        bodyTimeout: timeoutMs,
+        signal
+      })
+    );
+    if (response.statusCode !== 200) {
+      await drainBody(response);
+      return [];
+    }
+
+    const xml = await response.body.text();
+    const subjectTokens = extractSubjectTokens(rawQuery);
+    const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)];
+    const candidates = [];
+
+    for (const match of items) {
+      const block = match[1] || '';
+      const rawLink = decodeXmlEntities((block.match(/<link>([\s\S]*?)<\/link>/i) || [])[1] || '');
+      const title = decodeXmlEntities((block.match(/<title>([\s\S]*?)<\/title>/i) || [])[1] || '');
+      const description = decodeXmlEntities((block.match(/<description>([\s\S]*?)<\/description>/i) || [])[1] || '');
+
+      if (!rawLink || !rawLink.startsWith('http') || rawLink.includes('bing.com')) continue;
+      if (isLowSignalResult({ url: rawLink, title, description })) continue;
+
+      if (subjectTokens.length > 0 && !passesStrictTokenOverlap(`${title} ${description}`, subjectTokens, { minTokens: Math.min(2, subjectTokens.length), minRatio: 0.5 })) {
+        continue;
+      }
+
+      candidates.push({
+        url: rawLink,
+        title,
+        description,
+        engine: 'bing_rss',
+        engineRank: candidates.length + 1,
+        ...(usePtBr ? { countryPole: 'BR' } : {})
+      });
+    }
+
+    return normalizeTopResults(candidates, count, usePtBr ? '' : rawQuery);
+  } catch (_) {
+    return [];
+  }
+}
+
 /**
  * Fallback complementar via API JSON da Wikipédia Global (`en.wikipedia.org` primeiro).
  */
@@ -1761,7 +1854,7 @@ async function searchWikipediaFallback(query, {
         buildRequestOpts(httpRequest, {
           method: 'GET',
           headers: {
-            'User-Agent': 'DeepEvil/1.0 (Global Research Engine)',
+            'User-Agent': 'DeepEvil/2.0 (Sovereign Research Engine)',
             'Accept-Language': GLOBAL_ACCEPT_LANGUAGE
           },
           headersTimeout: timeoutMs,
@@ -1920,7 +2013,7 @@ async function collectMultiPolarFederation(query, {
 
     // Modo 'brazil' (Só Brasil / PT-BR)
     if (effectiveScope === 'brazil') {
-      const [directCandidates, brWiki, brOpenAlex, brBing] = await Promise.all([
+      const [directCandidates, brWiki, brOpenAlex, brBing, brBingRss] = await Promise.all([
         resolveDirectUrlAndGitCandidates(query, { httpRequest, timeoutMs: 2600, signal: deadlineSignal }),
         plan.shouldUseMultiWiki
           ? searchWikipediaByLang(poles.brWiki, 'pt', { httpRequest, timeoutMs: 2800, count: 3, countryPole: 'BR', countryBadge: '[🇧🇷 BR]', canonicalEntity: poles.canonicalEntity, signal: deadlineSignal })
@@ -1928,10 +2021,13 @@ async function collectMultiPolarFederation(query, {
         plan.shouldIncludeAcademic
           ? searchOpenAlexGlobal(poles.academicCore, { httpRequest, timeoutMs: 3000, count: 3, countryCode: 'BR', countryPole: 'BR', countryBadge: '[🇧🇷 BR]', minYear: minAcademicYear, signal: deadlineSignal })
           : Promise.resolve([]),
-        searchBingHtml(poles.br, { httpRequest, timeoutMs: 2800, count: 5, searchScope: 'brazil', signal: deadlineSignal })
+        searchBingHtml(poles.br, { httpRequest, timeoutMs: 2800, count: 5, searchScope: 'brazil', signal: deadlineSignal }),
+        httpRequest === request
+          ? searchBingRss(query, { httpRequest, timeoutMs: 2600, count: 6, searchScope: 'brazil', searchLang, signal: deadlineSignal })
+          : Promise.resolve([])
       ]);
 
-      const brPool = [...organicSeedResults.filter((x) => !isLowSignalResult(x)), ...brBing, ...brWiki, ...brOpenAlex];
+      const brPool = [...organicSeedResults.filter((x) => !isLowSignalResult(x)), ...brBingRss, ...brBing, ...brWiki, ...brOpenAlex];
       return selectMultiPolarTopResultsAsync(
         { directCandidates, brPool },
         totalCount,
@@ -1966,7 +2062,8 @@ async function collectMultiPolarFederation(query, {
       ruOpenAlex,
       ruWiki,
       brWiki,
-      brOpenAlex
+      brOpenAlex,
+      naturalBingRss
     ] = await Promise.all([
       resolveDirectUrlAndGitCandidates(query, { httpRequest, timeoutMs: 2600, signal: deadlineSignal }),
       // US Pole
@@ -2033,11 +2130,14 @@ async function collectMultiPolarFederation(query, {
         : Promise.resolve([]),
       includeBrPole && plan.shouldIncludeAcademic
         ? searchOpenAlexGlobal(poles.academicCore, { httpRequest, timeoutMs: 3000, count: 2, countryCode: 'BR', countryPole: 'BR', countryBadge: '[🇧🇷 BR]', minYear: minAcademicYear, signal: deadlineSignal })
+        : Promise.resolve([]),
+      httpRequest === request
+        ? searchBingRss(query, { httpRequest, timeoutMs: 2600, count: 6, searchScope: effectiveScope, searchLang, signal: deadlineSignal })
         : Promise.resolve([])
     ]);
 
     const { usWeb, cnWeb, deWeb, jpWeb, krWeb, ruWeb, brWeb } = routeOrganicWebResultsToPoles(
-      [...organicSeedResults, ...(usBing || [])],
+      [...organicSeedResults, ...(naturalBingRss || []), ...(usBing || [])],
       query,
       includeBrPole
     );
@@ -2120,7 +2220,7 @@ async function searchSearxng(query, {
         headers: {
           'Accept': 'application/json',
           'Accept-Language': effectiveScope === 'brazil' ? 'pt-BR,pt;q=0.9,en;q=0.7' : GLOBAL_ACCEPT_LANGUAGE,
-          'User-Agent': 'PerplexityLocal/1.0 (Global Research Engine)'
+          'User-Agent': 'DeepEvil/2.0 (Sovereign Research Engine)'
         },
         headersTimeout: Math.min(timeoutMs, 3500),
         bodyTimeout: Math.min(timeoutMs, 3500),
@@ -2466,7 +2566,7 @@ async function searchBrave(query, options = {}) {
           'Accept': 'application/json',
           'Accept-Language': GLOBAL_ACCEPT_LANGUAGE,
           'X-Subscription-Token': apiKey,
-          'User-Agent': 'PerplexityLocal/1.0 (Global Research Engine)'
+          'User-Agent': 'DeepEvil/2.0 (Sovereign Research Engine)'
         },
         headersTimeout: timeoutMs,
         bodyTimeout: timeoutMs,
@@ -2545,6 +2645,7 @@ module.exports = {
   searchSearxng,
   searchKeylessWeb,
   searchBingHtml,
+  searchBingRss,
   searchWikipediaFallback,
   searchWikipediaByLang,
   searchOpenAlexGlobal,

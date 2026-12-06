@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('node:crypto');
 const dns = require('node:dns');
 const net = require('node:net');
 const { Agent, buildConnector } = require('undici');
@@ -12,6 +13,8 @@ const FORBIDDEN_HOSTNAMES = new Set([
   'host.docker.internal',
   'gateway.docker.internal',
   'metadata.google.internal',
+  'metadata.azure.internal',
+  'home.arpa',
   'metadata',
   'instance-data'
 ]);
@@ -20,7 +23,10 @@ const FORBIDDEN_HOST_SUFFIXES = [
   '.localhost',
   '.local',
   '.internal',
-  '.localdomain'
+  '.localdomain',
+  '.home.arpa',
+  '.lan',
+  '.corp'
 ];
 
 function createSecurityError(message, code = 'ERR_SSRF_BLOCKED') {
@@ -54,14 +60,20 @@ function parseIpv4Octets(ip) {
 
 function isPrivateOrReservedIpv4Octets(octets) {
   if (!octets || octets.length !== 4) return true;
-  const [a, b] = octets;
+  const [a, b, c] = octets;
   if (a === 0) return true;                           // 0.0.0.0/8 (This network)
   if (a === 10) return true;                          // 10.0.0.0/8 (RFC 1918)
   if (a === 100 && b >= 64 && b <= 127) return true;  // 100.64.0.0/10 (CGNAT RFC 6598)
   if (a === 127) return true;                         // 127.0.0.0/8 (Loopback)
   if (a === 169 && b === 254) return true;            // 169.254.0.0/16 (Link-local / Cloud IMDS)
   if (a === 172 && b >= 16 && b <= 31) return true;   // 172.16.0.0/12 (RFC 1918)
+  if (a === 192 && b === 0 && c === 0) return true;   // 192.0.0.0/24 (IETF Protocol Assignments RFC 6890)
+  if (a === 192 && b === 0 && c === 2) return true;   // 192.0.2.0/24 (TEST-NET-1 RFC 5737)
+  if (a === 192 && b === 88 && c === 99) return true; // 192.88.99.0/24 (6to4 Relay Anycast RFC 7526)
   if (a === 192 && b === 168) return true;            // 192.168.0.0/16 (RFC 1918)
+  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15 (Benchmarking RFC 2544)
+  if (a === 198 && b === 51 && c === 100) return true;  // 198.51.100.0/24 (TEST-NET-2 RFC 5737)
+  if (a === 203 && b === 0 && c === 113) return true;   // 203.0.113.0/24 (TEST-NET-3 RFC 5737)
   if (a >= 224 && a <= 239) return true;              // 224.0.0.0/4 (Multicast)
   if (a >= 240) return true;                          // 240.0.0.0/4 (Reserved / Broadcast)
   return false;
@@ -156,6 +168,24 @@ function isPrivateOrReservedIp(ip) {
     if (w[0] === 0x0064 && w[1] === 0xff9b && w[2] === 0 && w[3] === 0 && w[4] === 0 && w[5] === 0) {
       return isPrivateOrReservedIpv4Octets(wordsToIpv4Octets(w[6], w[7]));
     }
+
+    // Local-Use IPv4/IPv6 Translation 64:ff9b:1::/48 (RFC 8215)
+    if (w[0] === 0x0064 && w[1] === 0xff9b && w[2] === 0x0001) return true;
+
+    // Discard-Only 100::/64 (RFC 6666)
+    if (w[0] === 0x0100 && w[1] === 0 && w[2] === 0 && w[3] === 0) return true;
+
+    // Teredo tunneling 2001::/32 (RFC 4380)
+    if (w[0] === 0x2001 && w[1] === 0x0000) return true;
+
+    // Benchmarking 2001:2::/48 (RFC 5180)
+    if (w[0] === 0x2001 && w[1] === 0x0002 && w[2] === 0x0000) return true;
+
+    // ORCHID 2001:10::/28 (RFC 4843) & ORCHIDv2 2001:20::/28 (RFC 7343)
+    if (w[0] === 0x2001 && ((w[1] & 0xfff0) === 0x0010 || (w[1] & 0xfff0) === 0x0020)) return true;
+
+    // Documentation 2001:db8::/32 (RFC 3849)
+    if (w[0] === 0x2001 && w[1] === 0x0db8) return true;
 
     // 6to4 2002::/16 (embedded IPv4 in w[1], w[2])
     if (w[0] === 0x2002) {
@@ -534,12 +564,7 @@ function isAllowedHostHeader(hostHeader, port = null, envOrExtras = process.env)
     return false;
   }
 
-  // Sem porta no header Host (ex.: "localhost" ou "127.0.0.1")
-  if (!parsed.port) {
-    return true;
-  }
-
-  // Se uma porta esperada não foi informada, aceita qualquer porta numérica válida (1..65535)
+  // Se uma porta esperada não foi informada, aceita com ou sem porta numérica válida (1..65535)
   if (port === null || port === undefined || port === '') {
     return true;
   }
@@ -552,6 +577,11 @@ function isAllowedHostHeader(hostHeader, port = null, envOrExtras = process.env)
     envObj.HOST_PORT
   ) {
     expectedPorts.add(String(envObj.HOST_PORT).trim());
+  }
+
+  // APP-04: rejeita cabeçalho Host/Origin sem porta quando a porta esperada não é 80/443
+  if (!parsed.port) {
+    return expectedPorts.has('80') || expectedPorts.has('443');
   }
 
   return expectedPorts.has(parsed.port);
@@ -702,6 +732,277 @@ function parsePositiveInt(val, fallback, min = 1, max = Number.MAX_SAFE_INTEGER)
 }
 
 /**
+ * Comparação em tempo constante resistente a timing attacks (crypto.timingSafeEqual).
+ */
+function constantTimeEqualStr(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) {
+    return false;
+  }
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function parseCookies(cookieHeader) {
+  const map = new Map();
+  if (typeof cookieHeader !== 'string' || !cookieHeader.trim()) {
+    return map;
+  }
+  const pairs = cookieHeader.split(';');
+  for (const part of pairs) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = part.slice(0, eqIdx).trim();
+    const val = part.slice(eqIdx + 1).trim();
+    if (key && !map.has(key)) {
+      map.set(key, val);
+    }
+  }
+  return map;
+}
+
+function getDesktopCookieName(port) {
+  const cleanPort = String(port ?? '').trim().replace(/[^0-9]/g, '');
+  return `deepevil_sid_${cleanPort}`;
+}
+
+function signDesktopSessionCookie(port, sid, sessionToken) {
+  const cleanPort = String(port ?? '').trim();
+  const cleanSid = String(sid ?? '').trim();
+  const hmac = crypto
+    .createHmac('sha256', String(sessionToken))
+    .update(`${cleanPort}:${cleanSid}`)
+    .digest('hex');
+  return `${cleanSid}.${hmac}`;
+}
+
+function verifyDesktopSessionCookie(cookieValue, port, sessionToken) {
+  if (typeof cookieValue !== 'string' || !cookieValue || !sessionToken) {
+    return false;
+  }
+  const parts = cookieValue.split('.');
+  if (parts.length !== 2) return false;
+  const [sid, providedMac] = parts;
+  if (!/^[a-f0-9]{16,128}$/i.test(sid) || !/^[a-f0-9]{64}$/i.test(providedMac)) {
+    return false;
+  }
+  const expected = signDesktopSessionCookie(port, sid, sessionToken).split('.')[1];
+  return constantTimeEqualStr(providedMac.toLowerCase(), expected.toLowerCase());
+}
+
+/**
+ * Gerenciador de autenticação Desktop Dual-Mode Loopback (AD-2 / APP-04):
+ * - Nonces de bootstrap de uso único atômico com TTL de 30s;
+ * - Cookie HttpOnly port-scoped (`deepevil_sid_<port>`) com HMAC-SHA256 vinculado à porta + sid;
+ * - Header `X-DeepEvil-Session-Token` validado via `crypto.timingSafeEqual`.
+ */
+function createDesktopAuthManager({ sessionToken, initialBootstrapNonce = '', nonceTtlMs = 30000 } = {}) {
+  const token = String(sessionToken || '').trim();
+  if (token.length < 32) {
+    throw createSecurityError(
+      'DEEPEVIL_SESSION_TOKEN deve possuir no mínimo 32 caracteres de entropia.',
+      'ERR_AUTH_WEAK_TOKEN'
+    );
+  }
+  const ttl = parsePositiveInt(nonceTtlMs, 30000, 1000, 300000);
+  const nonces = new Map();
+
+  const pruneExpired = () => {
+    const now = Date.now();
+    for (const [key, entry] of nonces.entries()) {
+      if (now > entry.expiresAt) {
+        nonces.delete(key);
+      }
+    }
+  };
+
+  const registerNonce = (rawNonce, customTtlMs = ttl) => {
+    const clean = String(rawNonce || '').trim();
+    if (!clean || clean.length < 16 || clean.length > 256 || !/^[a-f0-9]+$/i.test(clean)) {
+      return null;
+    }
+    pruneExpired();
+    nonces.set(clean, { expiresAt: Date.now() + customTtlMs });
+    return clean;
+  };
+
+  if (initialBootstrapNonce) {
+    registerNonce(initialBootstrapNonce, ttl);
+  }
+
+  return {
+    issueBootstrapNonce(customTtlMs = ttl) {
+      const nonce = crypto.randomBytes(32).toString('hex');
+      return registerNonce(nonce, customTtlMs);
+    },
+
+    consumeBootstrapNonce(candidate) {
+      pruneExpired();
+      const raw = String(candidate || '').trim();
+      if (!raw || raw.length < 16 || raw.length > 256) {
+        return false;
+      }
+      const now = Date.now();
+      let matchedKey = null;
+      let matchedEntry = null;
+      for (const [key, entry] of nonces.entries()) {
+        if (constantTimeEqualStr(raw, key)) {
+          matchedKey = key;
+          matchedEntry = entry;
+          break;
+        }
+      }
+      if (!matchedKey) {
+        return false;
+      }
+      // Consumo atômico: remove imediatamente antes de retornar (replay -> 401)
+      nonces.delete(matchedKey);
+      return Boolean(matchedEntry && now <= matchedEntry.expiresAt);
+    },
+
+    verifyHeaderToken(req) {
+      const provided = String(req?.headers?.['x-deepevil-session-token'] || '').trim();
+      return constantTimeEqualStr(provided, token);
+    },
+
+    verifyCookie(req, port) {
+      const localPort = port ?? req?.socket?.localPort;
+      if (!localPort) return false;
+      const cookies = parseCookies(req?.headers?.cookie || '');
+      const cookieVal = cookies.get(getDesktopCookieName(localPort));
+      if (!cookieVal) return false;
+      return verifyDesktopSessionCookie(cookieVal, localPort, token);
+    },
+
+    verifyRequest(req, port) {
+      if (this.verifyHeaderToken(req)) {
+        return { ok: true, method: 'header' };
+      }
+      if (this.verifyCookie(req, port)) {
+        return { ok: true, method: 'cookie' };
+      }
+      return { ok: false, method: null };
+    },
+
+    buildSessionCookieHeader(port) {
+      const sid = crypto.randomBytes(24).toString('hex');
+      const name = getDesktopCookieName(port);
+      const val = signDesktopSessionCookie(port, sid, token);
+      return `${name}=${val}; HttpOnly; SameSite=Strict; Path=/`;
+    }
+  };
+}
+
+/**
+ * Sanitiza URLs para destino de links Markdown `[texto](url)` (MEDIA-01):
+ * exige http/https via `safeHttpUrl` e codifica `(`, `)`, `<`, `>` impedindo breakout Markdown.
+ */
+function safeMarkdownUrl(rawUrl) {
+  return safeHttpUrl(rawUrl)
+    .replace(/\(/g, '%28')
+    .replace(/\)/g, '%29')
+    .replace(/</g, '%3C')
+    .replace(/>/g, '%3E');
+}
+
+/**
+ * Escapa texto para uso seguro dentro de links Markdown `[texto](url)` (APP-09 / MEDIA-01),
+ * neutralizando `[]()<>` e quebras de linha `\r\n`.
+ */
+function escapeMarkdownLinkText(text) {
+  return String(text ?? '')
+    .replace(/[\r\n\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/([\\[\]()<>])/g, '\\$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const INTERNAL_ERR_CODES = new Set([
+  'ENOENT',
+  'EACCES',
+  'EPERM',
+  'EISDIR',
+  'EROFS',
+  'ENOSPC',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'EPIPE',
+  'EADDRINUSE',
+  'ENOTFOUND',
+  'EAI_AGAIN'
+]);
+
+/**
+ * Sanitiza erros antes de emiti-los em quadros SSE (APP-09):
+ * - Impede vazamento de caminhos de filesystem, stack traces, tokens/Bearer keys,
+ *   queries SQL ou exceções internas do runtime JS (TypeError/ReferenceError/SQLITE_*),
+ *   mapeando-os para mensagens genéricas seguras + errorCode estruturado;
+ * - Preserva mensagens controladas de aplicação (sempre escapadas via `escapeHtml` no chamador).
+ */
+function sanitizeSseError(err) {
+  const rawMessage = String(err?.message ?? err ?? 'Erro desconhecido')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+    .trim();
+  const code = String(err?.code || '').trim();
+  const errName = String(err?.name || '').trim();
+
+  if (
+    code === 'ERR_SSRF_BLOCKED' ||
+    code === 'ERR_AUTH_INVALID_SESSION' ||
+    code === 'ERR_CATALOG_NAMESPACE_FORBIDDEN' ||
+    code === 'ERR_SHA256_MISMATCH' ||
+    code === 'ERR_LLAMA_OOM_FALLBACK' ||
+    code === 'ERR_LIGHTPANDA_UNAVAILABLE'
+  ) {
+    return {
+      code,
+      message: `Operação bloqueada pela política de segurança (${code}).`
+    };
+  }
+
+  if (
+    code === 'ECONNREFUSED' ||
+    code === 'ECONNRESET' ||
+    code === 'ETIMEDOUT' ||
+    code.startsWith('UND_ERR_') ||
+    /\b(ECONNREFUSED|ECONNRESET|ETIMEDOUT|UND_ERR_)\b/i.test(rawMessage)
+  ) {
+    return {
+      code: 'ERR_LLM_UNAVAILABLE',
+      message: 'Provedor local de inferência ou rede indisponível no momento (ERR_LLM_UNAVAILABLE).'
+    };
+  }
+
+  if (
+    code.startsWith('SQLITE_') ||
+    INTERNAL_ERR_CODES.has(code) ||
+    errName === 'TypeError' ||
+    errName === 'ReferenceError' ||
+    errName === 'RangeError' ||
+    errName === 'SyntaxError' ||
+    /\n\s+at\s+\S+/.test(rawMessage) ||
+    /(?:^|[\s:'"(])(?:\/(?:home|etc|var|usr|opt|tmp|root|proc|run|Users|Library|private)\/|[A-Za-z]:\\)/i.test(rawMessage) ||
+    /\b(Bearer\s+\S+|sk-[A-Za-z0-9_-]{8,}|DEEPEVIL_SESSION_TOKEN|LLAMA_API_KEY|EGRESS_PROXY_TOKEN|BRAVE_SEARCH_API_KEY|YANDEX_API_KEY|ANTHROPIC_API_KEY|OPENAI_API_KEY|x-api-key|deepevil_sid_\S*)\b/i.test(rawMessage) ||
+    /\b(SQLITE_[A-Z_]+|SELECT\s+.+\s+FROM\s+|INSERT\s+INTO\s+|PRAGMA\s+)\b/i.test(rawMessage)
+  ) {
+    return {
+      code: code.startsWith('SQLITE_') ? 'ERR_STORAGE_IO' : 'ERR_INTERNAL_PIPELINE',
+      message: 'Falha interna durante o processamento da pesquisa (ERR_INTERNAL_PIPELINE).'
+    };
+  }
+
+  const safeText = rawMessage.replace(/[\r\n]+/g, ' ').slice(0, 260) || 'Erro durante a geração da resposta.';
+  return {
+    code: code || 'ERR_PIPELINE_FAILED',
+    message: safeText
+  };
+}
+
+/**
  * Envolve handlers async do Express 4 para propagar rejeições ao error middleware global.
  */
 function asyncHandler(fn) {
@@ -712,15 +1013,25 @@ function asyncHandler(fn) {
 
 module.exports = {
   isPrivateOrReservedIp,
+  isForbiddenHostname,
   assertSafeOutboundUrl,
   createSafeHttpDispatcher,
   isLoopbackAddress,
   isAllowedHostHeader,
   isAllowedOrigin,
   safeHttpUrl,
+  safeMarkdownUrl,
   escapeHtml,
+  escapeMarkdownLinkText,
+  sanitizeSseError,
   sanitizeSseDataLines,
   validateTargetLang,
   parsePositiveInt,
+  constantTimeEqualStr,
+  parseCookies,
+  getDesktopCookieName,
+  signDesktopSessionCookie,
+  verifyDesktopSessionCookie,
+  createDesktopAuthManager,
   asyncHandler
 };

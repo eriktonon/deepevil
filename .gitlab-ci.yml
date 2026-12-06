@@ -1,3 +1,8 @@
+# ============================================================================
+# DeepEvil v2.0.0 — Sovereign GitLab CI/CD Pipeline (AD-8, INFRA-02, STORY-05)
+# ============================================================================
+# All jobs enforce `pull_policy: [if-not-present, always]` for Sovereign GitLab Runner.
+
 stages:
   - validate
   - test
@@ -7,37 +12,90 @@ stages:
 
 variables:
   NODE_ENV: test
-  OLLAMA_MODEL: eriktonon/deepseek-v4.1-flash-1017:9b
+  QDRANT_ENABLED: "false"
+  LLM_PROVIDER: llama-server
+  LLAMA_MODEL: eriktonon/deepseek-v4.1-flash-1017:9b
+  CARGO_TERM_COLOR: always
+  MAX_PACKAGE_BYTES: "83886080"
 
 default:
   image:
-    name: node:22.14-alpine3.21
+    name: node:22.23.5-alpine3.23@sha256:6868d4695b947ee120bffaa463fecd68cde370d7bfec92955e7c8ac576b4f475
     pull_policy: [if-not-present, always]
   before_script:
-    - apk add --no-cache python3 make g++ git
-    - npm ci
+    - npm ci --ignore-scripts
 
-validate_syntax:
+validate_node:
   stage: validate
   script:
-    - node --check src/server.js
-    - node --check src/search.js
-    - node --check src/extractor.js
-    - node --check src/llm.js
-    - node --check src/render.js
-    - node --check src/db.js
-    - node --check src/qdrant.js
+    - node --check bin/deepevil-server.js
+    - for f in src/*.js src/search/*.js; do node --check "$f"; done
+    - node bin/deepevil-server.js doctor --json
+    - sh -n packaging/appimage/AppRun
+    - node --test tests/packaging_smoke.test.js
 
-test_suite:
+validate_rust:
+  stage: validate
+  image:
+    name: rust:1.100.1-bookworm
+    pull_policy: [if-not-present, always]
+  before_script:
+    - apt-get update && apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev pkg-config && rm -rf /var/lib/apt/lists/*
+  script:
+    - cargo check --manifest-path src-tauri/Cargo.toml --locked --all-targets
+
+test_node:
   stage: test
   script:
     - npm test
 
-security_audit:
+test_rust:
+  stage: test
+  image:
+    name: rust:1.100.1-bookworm
+    pull_policy: [if-not-present, always]
+  before_script:
+    - apt-get update && apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev pkg-config && rm -rf /var/lib/apt/lists/*
+    - rustup component add clippy
+  script:
+    - cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
+    - cargo test --manifest-path src-tauri/Cargo.toml --locked
+
+security_node_and_hygiene:
   stage: security
   script:
-    - npm audit --omit=dev --audit-level=high || true
-    - node --test tests/security.test.js
+    # Fail-closed production vulnerability audit (NO `|| true`)
+    - npm audit --omit=dev --audit-level=high
+    - node --test tests/security.test.js tests/packaging_smoke.test.js
+    # Enforce zero native better-sqlite3, zero secrets, zero hardcoded private LAN IPs
+    - |
+      set -eu
+      if grep -q '"better-sqlite3"' package.json package-lock.json; then
+        echo "ERROR: Forbidden native addon better-sqlite3 present in dependency manifest" >&2
+        exit 1
+      fi
+      if find bin src public catalog packaging -maxdepth 4 \( -name '.env' -o -name '*.gguf' -o -name '*.sqlite*' \) | grep -q .; then
+        echo "ERROR: Forbidden runtime file (.env / .gguf / .sqlite) detected in repository tree" >&2
+        exit 1
+      fi
+      if grep -rInE '192\.168\.[0-9]+\.[0-9]+' bin src public catalog packaging Dockerfile docker-compose.yml .env.example | grep -v '192\.168\.0\.0/16'; then
+        echo "ERROR: Hardcoded private LAN IP detected in runtime/packaging tree" >&2
+        exit 1
+      fi
+      if grep -rInE '(sk-ant-[A-Za-z0-9_-]{10,}|sk-proj-[A-Za-z0-9_-]{10,}|ghp_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{15,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)' bin src public catalog packaging Dockerfile docker-compose.yml .env.example; then
+        echo "ERROR: Potential secret or private key detected in repository tree" >&2
+        exit 1
+      fi
+
+security_rust_audit:
+  stage: security
+  image:
+    name: rust:1.100.1-bookworm
+    pull_policy: [if-not-present, always]
+  before_script:
+    - cargo install cargo-audit --locked
+  script:
+    - cargo audit --file src-tauri/Cargo.lock --deny warnings
 
 build_container:
   stage: build
@@ -46,10 +104,40 @@ build_container:
     pull_policy: [if-not-present, always]
   before_script: []
   script:
-    - docker build --pull=false -t deepevil:${CI_COMMIT_TAG:-$CI_COMMIT_SHORT_SHA} -t deepevil:stable .
+    - docker compose config -q
+    - docker build --pull=false -t deepevil:${CI_COMMIT_TAG:-$CI_COMMIT_SHORT_SHA} -t deepevil:2.0.0 .
+    - |
+      set -eu
+      RUN_USER="$(docker inspect --format '{{.Config.User}}' deepevil:${CI_COMMIT_TAG:-$CI_COMMIT_SHORT_SHA})"
+      if [ "${RUN_USER}" != "node" ]; then
+        echo "ERROR: Expected non-root USER node, got '${RUN_USER}'" >&2
+        exit 1
+      fi
   rules:
     - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_COMMIT_BRANCH =~ /^feat\//
     - if: $CI_COMMIT_TAG =~ /^(v\d+\.\d+\.\d+|stable)$/
+
+verify_package_budget:
+  stage: build
+  before_script:
+    - apk add --no-cache bash
+    - npm ci --omit=dev --ignore-scripts
+  script:
+    - bash -n packaging/appimage/build-appimage.sh
+    - ./packaging/appimage/build-appimage.sh --verify-only
+    - |
+      set -eu
+      if [ -d dist ]; then
+        for artifact in dist/*.AppImage dist/*.pkg.tar.zst; do
+          [ -e "${artifact}" ] || continue
+          sz="$(wc -c < "${artifact}")"
+          if [ "${sz}" -gt "${MAX_PACKAGE_BYTES}" ]; then
+            echo "ERROR: ${artifact} (${sz} bytes) exceeds 80 MiB ceiling (${MAX_PACKAGE_BYTES} bytes)" >&2
+            exit 1
+          fi
+        done
+      fi
 
 deploy_release:
   stage: deploy
@@ -58,7 +146,7 @@ deploy_release:
     pull_policy: [if-not-present, always]
   before_script: []
   script:
-    - echo "Release ${CI_COMMIT_TAG:-stable} validated and ready for deployment (OLLAMA_MODEL=${OLLAMA_MODEL})"
+    - echo "DeepEvil ${CI_COMMIT_TAG:-2.0.0} validated across Node, Rust, AppSec, Docker & <=80MiB packaging gates (LLAMA_MODEL=${LLAMA_MODEL})"
   rules:
     - if: $CI_COMMIT_BRANCH == "main"
     - if: $CI_COMMIT_TAG =~ /^(v\d+\.\d+\.\d+|stable)$/

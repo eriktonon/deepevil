@@ -81,6 +81,10 @@ const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
 const DEFAULT_OLLAMA_BASE_URL = 'http://127.0.0.1:11434';
 const DEFAULT_OLLAMA_MODEL = 'granite4.2-uncensored:latest';
 const DEFAULT_OLLAMA_NUM_CTX = 32768;
+const DEFAULT_LLAMA_BASE_URL = 'http://127.0.0.1:8081';
+const DEFAULT_LLAMA_MODEL = 'eriktonon/deepseek-v4.1-flash-1017:9b';
+const DEFAULT_LLAMA_NUM_CTX = 16384;
+const DEFAULT_LLAMA_TEMPERATURE = 0.1;
 
 const OLLAMA_MODELS_CACHE_TTL_MS = 30_000;
 const REMOTE_LLM_HEADERS_TIMEOUT_MS = 30_000;
@@ -363,11 +367,16 @@ function fitSourcesToTokenBudget(sources = [], numCtx = DEFAULT_OLLAMA_NUM_CTX) 
  */
 function resolveLlmConfig(env = process.env, selectedModel = '') {
   const explicitProvider = String(env.LLM_PROVIDER || '').trim().toLowerCase();
+  const isLlamaServer = explicitProvider === 'llama-server' || explicitProvider === 'llamaserver';
   const anthropicKey = String(env.ANTHROPIC_API_KEY || '').trim();
   const openaiKey = String(env.OPENAI_API_KEY || '').trim();
   const ollamaBaseUrl = String(env.OLLAMA_BASE_URL || DEFAULT_OLLAMA_BASE_URL).trim().replace(/\/+$/, '');
   const ollamaModel = String(env.OLLAMA_MODEL || DEFAULT_OLLAMA_MODEL).trim();
   const ollamaNumCtx = Number(env.OLLAMA_NUM_CTX || DEFAULT_OLLAMA_NUM_CTX);
+  const llamaBaseUrl = String(env.LLAMA_BASE_URL || env.LLAMA_SERVER_URL || DEFAULT_LLAMA_BASE_URL).trim().replace(/\/+$/, '');
+  const llamaApiKey = String(env.LLAMA_API_KEY || '').trim();
+  const llamaModel = String(env.LLAMA_MODEL || DEFAULT_LLAMA_MODEL).trim();
+  const llamaNumCtx = Number(env.LLAMA_CTX_SIZE || env.LLAMA_NUM_CTX || DEFAULT_LLAMA_NUM_CTX);
 
   const hasValidAnthropic = Boolean(anthropicKey && anthropicKey !== 'sua_chave_anthropic_aqui');
   const hasValidOpenai = Boolean(openaiKey && openaiKey !== 'sua_chave_openai_aqui');
@@ -388,12 +397,33 @@ function resolveLlmConfig(env = process.env, selectedModel = '') {
         model: cleanSelected
       };
     }
+    if (isLlamaServer) {
+      return {
+        provider: 'llama-server',
+        apiKey: llamaApiKey,
+        baseUrl: llamaBaseUrl,
+        model: cleanSelected,
+        numCtx: llamaNumCtx,
+        temperature: DEFAULT_LLAMA_TEMPERATURE
+      };
+    }
     return {
       provider: 'ollama',
       apiKey: 'local-ollama',
       baseUrl: ollamaBaseUrl,
       model: cleanSelected,
       numCtx: ollamaNumCtx
+    };
+  }
+
+  if (isLlamaServer) {
+    return {
+      provider: 'llama-server',
+      apiKey: llamaApiKey,
+      baseUrl: llamaBaseUrl,
+      model: llamaModel,
+      numCtx: llamaNumCtx,
+      temperature: DEFAULT_LLAMA_TEMPERATURE
     };
   }
 
@@ -564,19 +594,22 @@ function resolveProfileArg(profileOrOptions, question = '') {
  * anti-alucinação, controle adaptativo de verbosidade e citações estritas [1]..[N].
  */
 function buildSystemPrompt(validSourceCount, searchLang = '', profileOrOptions = null) {
-  if (validSourceCount <= 0) {
-    return [
-      'Você é o DeepEvil, um mecanismo de pesquisa global (Worldwide Research Engine) factual e rigoroso.',
-      'Nenhuma página web pôde ser extraída com sucesso para esta consulta.',
-      'Informe claramente ao usuário que não foi possível obter trechos legíveis das fontes para fundamentar a resposta e NUNCA invente citações como [1].'
-    ].join(' ');
-  }
-
   const targetLangLabel = searchLang && SUPPORTED_TRANSLATION_LANGUAGES[searchLang]
     ? SUPPORTED_TRANSLATION_LANGUAGES[searchLang]
     : 'o MESMO IDIOMA da pergunta do usuário';
 
   const profile = resolveProfileArg(profileOrOptions);
+
+  if (validSourceCount <= 0) {
+    return [
+      'Você é o DeepEvil, um assistente soberano de pesquisa e conhecimento local.',
+      'Nenhuma página web externa foi extraída para esta consulta — responda diretamente usando seu próprio conhecimento de forma clara, objetiva, útil e sem rodeios.',
+      `1. IDIOMA NATIVO: Redija 100% da resposta em ${targetLangLabel} com ortografia e terminologia precisas.`,
+      '2. ZERO CITAÇÕES INVENTADAS: Como não há fontes web anexadas neste turno, NUNCA invente citações como [1], [2] nem fabrique URLs ou nomes de sites.',
+      '3. TRANSPARÊNCIA TEMPORAL: Se a pergunta depender exclusivamente de dados em tempo real de hoje (cotações ao vivo, placares ou notícias de última hora), informe isso de forma breve e direta.',
+      `4. ${profile.styleInstruction}`
+    ].join('\n');
+  }
 
   return [
     'Você é o DeepEvil, um mecanismo de pesquisa global (Worldwide Research Engine) multidisciplinar, factual e calibrado contra alucinações.',
@@ -686,14 +719,22 @@ function summarizePriorTurnContext(priorTurns = []) {
  * ao orçamento de tokens e calibrados ao perfil de resposta.
  */
 function buildUserPromptWithExcerpts(question, sources = [], priorTurns = [], searchLang = '', profileOrOptions = null) {
+  const priorContextBlock = summarizePriorTurnContext(priorTurns);
+  const langInstruction = searchLang && SUPPORTED_TRANSLATION_LANGUAGES[searchLang]
+    ? `em ${SUPPORTED_TRANSLATION_LANGUAGES[searchLang]}`
+    : 'no idioma da pergunta do usuário';
+
   if (!sources || sources.length === 0) {
     return [
-      'Nenhuma página pôde ser obtida e extraída com sucesso para esta pergunta.',
+      priorContextBlock,
+      'MODO CONHECIMENTO LOCAL (nenhuma fonte web externa foi aplicada a este turno).',
       '',
-      `Pergunta: ${String(question || '').trim()}`,
+      `PERGUNTA ATUAL DO USUÁRIO: ${String(question || '').trim()}`,
       '',
-      'Explique que nenhuma fonte pôde ser extraída com sucesso nesta tentativa e não inclua nenhuma citação [n].'
-    ].join('\n');
+      `Responda de forma direta, completa e útil ${langInstruction} usando seu conhecimento interno. Não inclua nenhuma citação numérica [n] nem invente URLs.`
+    ]
+      .filter(Boolean)
+      .join('\n');
   }
 
   const profile = resolveProfileArg(profileOrOptions, question);
@@ -716,11 +757,6 @@ function buildUserPromptWithExcerpts(question, sources = [], priorTurns = [], se
       ].join('\n');
     })
     .join('\n\n---\n\n');
-
-  const priorContextBlock = summarizePriorTurnContext(priorTurns);
-  const langInstruction = searchLang && SUPPORTED_TRANSLATION_LANGUAGES[searchLang]
-    ? `em ${SUPPORTED_TRANSLATION_LANGUAGES[searchLang]}`
-    : 'no idioma da pergunta do usuário';
 
   return [
     priorContextBlock,
@@ -1370,29 +1406,14 @@ async function streamAnswer({
   }
 
   if (!config.apiKey) {
+    if (config.provider === 'llama-server') {
+      throw new Error(
+        'Token LLAMA_API_KEY ausente para o sidecar embarcado llama-server.'
+      );
+    }
     throw new Error(
       'Nenhuma chave de LLM configurada no arquivo .env. Defina ANTHROPIC_API_KEY ou OPENAI_API_KEY.'
     );
-  }
-
-  if (budgetedSources.length === 0) {
-    const fallbackMsg =
-      'Não foi possível obter e extrair conteúdo legível das páginas retornadas pela busca para responder a esta pergunta com segurança. Verifique sua conexão ou tente reformular os termos da pesquisa.';
-    if (onDelta) onDelta(fallbackMsg, fallbackMsg);
-    return {
-      text: fallbackMsg,
-      provider: config.provider,
-      model: config.model,
-      aborted: false,
-      responseProfile,
-      citationVerification: {
-        totalCitations: 0,
-        verifiedCitations: 0,
-        unverifiedCitations: 0,
-        faithfulnessScore: 1,
-        warnings: []
-      }
-    };
   }
 
   const sanitizer = createIncrementalCitationSanitizer(budgetedSources.length);
@@ -1405,7 +1426,20 @@ async function streamAnswer({
   };
 
   try {
-    if (config.provider === 'ollama') {
+    if (config.provider === 'llama-server') {
+      await streamFromLlamaServer({
+        baseUrl: config.baseUrl || DEFAULT_LLAMA_BASE_URL,
+        apiKey: config.apiKey,
+        model: config.model,
+        maxTokens: responseProfile.numPredict,
+        temperature: DEFAULT_LLAMA_TEMPERATURE,
+        systemPrompt,
+        messages,
+        onToken: handleToken,
+        signal,
+        requestFn
+      });
+    } else if (config.provider === 'ollama') {
       await streamFromOllama({
         baseUrl: config.baseUrl || DEFAULT_OLLAMA_BASE_URL,
         model: config.model,
@@ -1762,6 +1796,176 @@ async function streamFromOpenAI({
   });
 }
 
+const LLAMA_LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
+
+/**
+ * Valida estritamente que a URL do sidecar `llama-server` aponta para loopback local
+ * (ou `host.docker.internal:<port>` estritamente quando `ALLOW_DOCKER_BRIDGE=true`)
+ * ANTES de anexar `Authorization: Bearer <LLAMA_API_KEY>` (impede exfiltração de token).
+ */
+function assertLoopbackLlamaUrl(rawUrl, env = process.env) {
+  const clean = String(rawUrl || '').trim().replace(/\/+$/, '');
+  let parsed;
+  try {
+    parsed = new URL(clean);
+  } catch (_) {
+    const err = new Error(`URL inválida para llama-server: ${clean}`);
+    err.code = 'ERR_LLAMA_NON_LOOPBACK_URL';
+    throw err;
+  }
+  const host = String(parsed.hostname || '').trim().toLowerCase();
+  const allowDockerBridge = String(env?.ALLOW_DOCKER_BRIDGE || '').trim().toLowerCase() === 'true';
+  const isAllowedDockerHost = allowDockerBridge && host === 'host.docker.internal' && Boolean(parsed.port);
+  if (
+    (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+    parsed.username ||
+    parsed.password ||
+    parsed.search ||
+    parsed.hash ||
+    (!LLAMA_LOOPBACK_HOSTS.has(host) && !isAllowedDockerHost)
+  ) {
+    const err = new Error(`URL não-loopback bloqueada para llama-server: ${parsed.origin}`);
+    err.code = 'ERR_LLAMA_NON_LOOPBACK_URL';
+    throw err;
+  }
+  return parsed.origin;
+}
+
+/**
+ * Adaptador nativo OpenAI-compatible para o sidecar embarcado `llama-server` (AD-3):
+ * - Valida destino loopback antes de enviar `Authorization: Bearer <LLAMA_API_KEY>`;
+ * - Envia POST <baseUrl>/v1/chat/completions com streaming SSE (`stream: true`) e `temperature: 0.10`;
+ * - Suporta cancelamento imediato via AbortSignal (Stop Generation);
+ * - Suprime blocos `<think>...</think>` no sanitizador incremental O(N) e ignora `reasoning_content`.
+ */
+async function streamFromLlamaServer({
+  baseUrl = DEFAULT_LLAMA_BASE_URL,
+  apiKey = '',
+  model = DEFAULT_LLAMA_MODEL,
+  maxTokens = 1500,
+  temperature = DEFAULT_LLAMA_TEMPERATURE,
+  systemPrompt,
+  messages,
+  onToken,
+  signal,
+  requestFn = request
+}) {
+  const cleanBaseUrl = assertLoopbackLlamaUrl(baseUrl || DEFAULT_LLAMA_BASE_URL);
+  const openAiMessages = [
+    { role: 'system', content: systemPrompt },
+    ...messages
+  ];
+
+  const headers = {
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream'
+  };
+  if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
+
+  const reqOpts = {
+    method: 'POST',
+    headers,
+    headersTimeout: 120000,
+    bodyTimeout: 120000,
+    body: JSON.stringify({
+      model,
+      temperature: Number.isFinite(Number(temperature)) ? Number(temperature) : DEFAULT_LLAMA_TEMPERATURE,
+      max_tokens: maxTokens,
+      stream: true,
+      messages: openAiMessages
+    })
+  };
+  if (signal) reqOpts.signal = signal;
+
+  const response = await requestFn(`${cleanBaseUrl}/v1/chat/completions`, reqOpts);
+
+  if (response.statusCode < 200 || response.statusCode >= 300) {
+    const errBody = await readErrorBodySafely(response);
+    const err = new Error(`llama-server retornou HTTP ${response.statusCode}: ${errBody.slice(0, 200)}`);
+    if (response.statusCode === 401 || response.statusCode === 403) {
+      err.code = 'ERR_AUTH_INVALID_SESSION';
+    }
+    throw err;
+  }
+
+  await parseSseStream(response.body, (dataStr) => {
+    if (signal && signal.aborted) return;
+    if (!dataStr || dataStr === '[DONE]') return;
+    try {
+      const event = JSON.parse(dataStr);
+      if (event.error) {
+        throw new Error(`Erro no llama-server: ${event.error?.message || event.error}`);
+      }
+      const delta = event?.choices?.[0]?.delta?.content;
+      if (delta) {
+        onToken(delta);
+      }
+    } catch (err) {
+      if (err.message && err.message.startsWith('Erro no llama-server:')) throw err;
+    }
+  });
+}
+
+/**
+ * Sonda real de saúde do sidecar embarcado `llama-server` (`GET /health`).
+ */
+async function probeLlamaServerHealth(env = process.env, { requestFn = request, timeoutMs = 1000 } = {}) {
+  const baseUrl = assertLoopbackLlamaUrl(
+    env?.LLAMA_BASE_URL || env?.LLAMA_SERVER_URL || DEFAULT_LLAMA_BASE_URL,
+    env
+  );
+  const apiKey = String(env?.LLAMA_API_KEY || '').trim();
+  const t0 = Date.now();
+
+  try {
+    const headers = { Accept: 'application/json' };
+    if (apiKey) {
+      headers.Authorization = `Bearer ${apiKey}`;
+    }
+    const resp = await requestFn(`${baseUrl}/health`, {
+      method: 'GET',
+      headers,
+      headersTimeout: timeoutMs,
+      bodyTimeout: timeoutMs
+    });
+
+    const payload =
+      resp?.body && typeof resp.body.json === 'function'
+        ? await resp.body.json().catch(() => null)
+        : null;
+
+    if (resp && resp.statusCode >= 200 && resp.statusCode < 300) {
+      const reportedStatus = String(payload?.status || 'ok').toLowerCase();
+      return {
+        online: reportedStatus === 'ok' || reportedStatus === 'no slot available' || reportedStatus === '',
+        loading: reportedStatus === 'loading model',
+        status: payload?.status || 'ok',
+        baseUrl,
+        latencyMs: Date.now() - t0
+      };
+    }
+
+    return {
+      online: false,
+      loading: resp?.statusCode === 503,
+      status: payload?.status || (resp?.statusCode === 503 ? 'loading' : 'offline'),
+      statusCode: resp?.statusCode,
+      baseUrl,
+      latencyMs: Date.now() - t0
+    };
+  } catch (_) {
+    return {
+      online: false,
+      loading: false,
+      status: 'offline',
+      baseUrl,
+      latencyMs: Date.now() - t0
+    };
+  }
+}
+
 async function parseSseStream(readableBody, onDataLine) {
   let buffer = '';
   for await (const chunk of readableBody) {
@@ -1858,7 +2062,23 @@ async function translateTurnMarkdown({
     }
   };
 
-  if (config.provider === 'ollama') {
+  if (config.provider === 'llama-server') {
+    if (!config.apiKey) {
+      throw new Error('Token LLAMA_API_KEY ausente para tradução via llama-server.');
+    }
+    await streamFromLlamaServer({
+      baseUrl: config.baseUrl || DEFAULT_LLAMA_BASE_URL,
+      apiKey: config.apiKey,
+      model: config.model,
+      maxTokens: 2048,
+      temperature: 0.1,
+      systemPrompt,
+      messages,
+      onToken: handleToken,
+      signal,
+      requestFn
+    });
+  } else if (config.provider === 'ollama') {
     await streamFromOllama({
       baseUrl: config.baseUrl || DEFAULT_OLLAMA_BASE_URL,
       model: config.model,
@@ -1909,6 +2129,8 @@ async function translateTurnMarkdown({
 module.exports = {
   SUPPORTED_TRANSLATION_LANGUAGES,
   RESPONSE_PROFILES,
+  DEFAULT_LLAMA_BASE_URL,
+  DEFAULT_LLAMA_MODEL,
   resolveLlmConfig,
   listOllamaModels,
   clearOllamaModelsCache,
@@ -1922,6 +2144,9 @@ module.exports = {
   sanitizeCitations,
   createIncrementalCitationSanitizer,
   verifyCitationGrounding,
+  assertLoopbackLlamaUrl,
+  streamFromLlamaServer,
+  probeLlamaServerHealth,
   streamAnswer,
   translateTurnMarkdown,
   cleanupWslKeepAlive

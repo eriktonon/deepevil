@@ -1,0 +1,23 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Privileged Tauri v2 IPC capability strictly locked to the main DeepEvil window. No http://127.0.0.1:* wildcard is permitted; the exact ephemeral loopback CorePort origin is registered dynamically at startup via CapabilityBuilder.",
+  "windows": ["main"],
+  "local": true,
+  "permissions": [
+    "core:default",
+    "core:event:default",
+    "core:window:default",
+    "allow-probe-hardware",
+    "allow-get-model-catalog",
+    "allow-install-model",
+    "allow-cancel-model-download",
+    "allow-delete-model",
+    "allow-activate-model",
+    "allow-get-runtime-status",
+    "allow-unload-llm-now",
+    "allow-open-auxiliary-reader-window",
+    "allow-read-settings",
+    "allow-save-settings"
+  ]
+}

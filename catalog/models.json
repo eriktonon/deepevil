@@ -1,0 +1,242 @@
+{
+  "$schema": "deepevil-model-catalog-v2",
+  "schemaVersion": 2,
+  "namespace": "eriktonon",
+  "updatedAt": "2026-12-06",
+  "defaultModelId": "eriktonon/deepseek-v4.1-flash-1017:9b",
+  "allowedHosts": [
+    "registry.ollama.ai",
+    "auth.ollama.ai",
+    "huggingface.co",
+    "cdn-lfs.hf.co",
+    "cdn-lfs-us-1.hf.co",
+    "cas-bridge.xethub.hf.co"
+  ],
+  "models": [
+    {
+      "id": "eriktonon/bonsai-2-uncensored:2b",
+      "displayName": "Bonsai 2 Uncensored 2B (Eco)",
+      "tier": "eco",
+      "hardwareTarget": "4-8 GB RAM / CPU-only",
+      "namespace": "eriktonon",
+      "ociRepo": "bonsai-2-uncensored",
+      "ociTag": "2b",
+      "sha256": "a8cbeebea75d63abd2fa3ef98207a792ef879f5db82aebdae8a2a23884242642",
+      "sizeBytes": 546689504,
+      "minRamMiB": 4096,
+      "minVramMiB": 0,
+      "recommendedCtx": 8192,
+      "defaultTemp": 0.1,
+      "thinkMode": "off",
+      "defaultFlags": [
+        "--ctx-size",
+        "8192",
+        "--temp",
+        "0.10",
+        "--flash-attn",
+        "on",
+        "--cache-type-k",
+        "q8_0",
+        "--cache-type-v",
+        "q8_0"
+      ],
+      "hfFallback": {
+        "repo": "eriktonon/bonsai-2-uncensored-gguf",
+        "filename": "bonsai-2-uncensored-2b.gguf"
+      }
+    },
+    {
+      "id": "eriktonon/bonsai-2-uncensored:4b",
+      "displayName": "Bonsai 2 Uncensored 4B (Light)",
+      "tier": "light",
+      "hardwareTarget": "8-12 GB RAM / 4 GB VRAM",
+      "namespace": "eriktonon",
+      "ociRepo": "bonsai-2-uncensored",
+      "ociTag": "4b",
+      "sha256": "5e210fbb6e0106f7bf931a5f8e9faf75e0e129fce45349e054c6a00dac2292d2",
+      "sizeBytes": 1212103520,
+      "minRamMiB": 8192,
+      "minVramMiB": 4096,
+      "recommendedCtx": 12288,
+      "defaultTemp": 0.1,
+      "thinkMode": "off",
+      "defaultFlags": [
+        "--ctx-size",
+        "12288",
+        "--temp",
+        "0.10",
+        "--flash-attn",
+        "on",
+        "--cache-type-k",
+        "q8_0",
+        "--cache-type-v",
+        "q8_0"
+      ],
+      "hfFallback": {
+        "repo": "eriktonon/bonsai-2-uncensored-gguf",
+        "filename": "bonsai-2-uncensored-4b.gguf"
+      }
+    },
+    {
+      "id": "eriktonon/bonsai-2-uncensored:9b",
+      "displayName": "Bonsai 2 Uncensored 9B (Balanced Fast)",
+      "tier": "balanced",
+      "hardwareTarget": "6-8 GB VRAM (fast)",
+      "namespace": "eriktonon",
+      "ociRepo": "bonsai-2-uncensored",
+      "ociTag": "9b",
+      "sha256": "d595b3e0610ae7bcbf1c01862067b80e2e7b5321050d57f025a713604061c130",
+      "sizeBytes": 2556640128,
+      "minRamMiB": 8192,
+      "minVramMiB": 6144,
+      "recommendedCtx": 16384,
+      "defaultTemp": 0.1,
+      "thinkMode": "off",
+      "defaultFlags": [
+        "--ctx-size",
+        "16384",
+        "--temp",
+        "0.10",
+        "--flash-attn",
+        "on",
+        "--cache-type-k",
+        "q8_0",
+        "--cache-type-v",
+        "q8_0"
+      ],
+      "hfFallback": {
+        "repo": "eriktonon/bonsai-2-uncensored-gguf",
+        "filename": "bonsai-2-uncensored-9b.gguf"
+      }
+    },
+    {
+      "id": "eriktonon/granite4.2-uncensored:8b",
+      "displayName": "Granite 4.2 Uncensored 8B (Balanced Enterprise)",
+      "tier": "balanced_enterprise",
+      "hardwareTarget": "6-8 GB VRAM (alt)",
+      "namespace": "eriktonon",
+      "ociRepo": "granite4.2-uncensored",
+      "ociTag": "8b",
+      "sha256": "0806aa38424d517ebaf6abdf4a6a703f38b4dfcd7d96f00938c17924f50082fa",
+      "sizeBytes": 5347917952,
+      "minRamMiB": 12288,
+      "minVramMiB": 6144,
+      "recommendedCtx": 16384,
+      "defaultTemp": 0.1,
+      "thinkMode": "off",
+      "defaultFlags": [
+        "--ctx-size",
+        "16384",
+        "--temp",
+        "0.10",
+        "--flash-attn",
+        "on",
+        "--cache-type-k",
+        "q8_0",
+        "--cache-type-v",
+        "q8_0"
+      ],
+      "hfFallback": {
+        "repo": "eriktonon/granite4.2-uncensored-gguf",
+        "filename": "granite4.2-uncensored-8b.gguf"
+      }
+    },
+    {
+      "id": "eriktonon/deepseek-v4.1-flash-1017:9b",
+      "displayName": "DeepSeek V4.1 Flash 1017 9B (Flagship Search)",
+      "tier": "standard_search",
+      "flagship": true,
+      "hardwareTarget": "8-16 GB VRAM",
+      "namespace": "eriktonon",
+      "ociRepo": "deepseek-v4.1-flash-1017",
+      "ociTag": "9b",
+      "sha256": "3fe913419f9942a4432c025df608699032912efc9a9550b9b45d6bc88c8124b1",
+      "sizeBytes": 5627045536,
+      "minRamMiB": 12288,
+      "minVramMiB": 8192,
+      "recommendedCtx": 16384,
+      "defaultTemp": 0.1,
+      "thinkMode": "off",
+      "defaultFlags": [
+        "--ctx-size",
+        "16384",
+        "--temp",
+        "0.10",
+        "--flash-attn",
+        "on",
+        "--cache-type-k",
+        "q8_0",
+        "--cache-type-v",
+        "q8_0"
+      ],
+      "hfFallback": {
+        "repo": "eriktonon/deepseek-v4.1-flash-1017-gguf",
+        "filename": "deepseek-v4.1-flash-1017-9b.gguf"
+      }
+    },
+    {
+      "id": "eriktonon/bonsai-2-uncensored:27b",
+      "displayName": "Bonsai 2 Uncensored 27B (Deep Research)",
+      "tier": "deep_research",
+      "hardwareTarget": "16-24 GB VRAM",
+      "namespace": "eriktonon",
+      "ociRepo": "bonsai-2-uncensored",
+      "ociTag": "27b",
+      "sha256": "6dd0c1ec8363821b95be1cd8bef4e4bfc560821a952b739f292b8a57598cd5d5",
+      "sizeBytes": 7626008928,
+      "minRamMiB": 16384,
+      "minVramMiB": 16384,
+      "recommendedCtx": 24576,
+      "defaultTemp": 0.1,
+      "thinkMode": "off",
+      "defaultFlags": [
+        "--ctx-size",
+        "24576",
+        "--temp",
+        "0.10",
+        "--flash-attn",
+        "on",
+        "--cache-type-k",
+        "q8_0",
+        "--cache-type-v",
+        "q8_0"
+      ],
+      "hfFallback": {
+        "repo": "eriktonon/bonsai-2-uncensored-gguf",
+        "filename": "bonsai-2-uncensored-27b.gguf"
+      }
+    },
+    {
+      "id": "eriktonon/granite4.2-uncensored:30b-q3",
+      "displayName": "Granite 4.2 Uncensored 30B Q3 (Deep Research Max)",
+      "tier": "deep_research_max",
+      "hardwareTarget": "24 GB+ VRAM",
+      "namespace": "eriktonon",
+      "ociRepo": "granite4.2-uncensored",
+      "ociTag": "30b-q3",
+      "sha256": "7aad53fe80a9751d543ee6799d205a0a4f5d07e8d7f186b8753bdad7a12dc312",
+      "sizeBytes": 14133162720,
+      "minRamMiB": 24576,
+      "minVramMiB": 24576,
+      "recommendedCtx": 24576,
+      "defaultTemp": 0.1,
+      "thinkMode": "off",
+      "defaultFlags": [
+        "--ctx-size",
+        "24576",
+        "--temp",
+        "0.10",
+        "--flash-attn",
+        "on",
+        "--cache-type-k",
+        "q8_0",
+        "--cache-type-v",
+        "q8_0"
+      ],
+      "hfFallback": {
+        "repo": "eriktonon/granite4.2-uncensored-gguf",
+        "filename": "granite4.2-uncensored-30b-q3.gguf"
+      }
+    }
+  ]
+}
