@@ -439,8 +439,10 @@ test('W2-FE-03: GET /api/settings mascara segredos e PATCH /api/settings persist
 // ============================================================================
 test('W2-FE-04: SSR hardened (CSP sem unsafe-inline, htmx-config, hx-disable, iframe sandbox="", zero style=/on*= e WCAG landmarks)', async () => {
   const db = createDatabase(':memory:');
+  const isolatedCfg = path.join(os.tmpdir(), `deepevil-w2fe04-${process.pid}-${Date.now()}.json`);
   const app = createApp({
     db,
+    configPath: isolatedCfg,
     qdrant: createNoopQdrant(),
     listModelsFn: async () => [{ name: 'eriktonon/deepseek-v4.1-flash-1017:9b', parameterSize: '9B' }]
   });
@@ -468,10 +470,11 @@ test('W2-FE-04: SSR hardened (CSP sem unsafe-inline, htmx-config, hx-disable, if
       /<meta name="htmx-config" content='\{"allowEval":false,"allowScriptTags":false,"selfRequestsOnly":true,"includeIndicatorStyles":false\}'>/
     );
 
-    // 4.3 Ordem de scripts: desktop-bridge.js antes de app.js
+    // 4.3 Ordem de scripts: i18n.js -> desktop-bridge.js -> app.js
+    const i18nPos = html.indexOf('/i18n.js');
     const bridgePos = html.indexOf('/desktop-bridge.js');
     const appPos = html.indexOf('/app.js');
-    assert.ok(bridgePos > 0 && appPos > bridgePos, 'desktop-bridge.js deve carregar antes de app.js');
+    assert.ok(i18nPos > 0 && bridgePos > i18nPos && appPos > bridgePos, 'i18n.js -> desktop-bridge.js -> app.js order');
 
     // 4.4 Zero inline style= e zero inline event handlers on*= em todo o HTML SSR
     assert.doesNotMatch(html, /\sstyle\s*=\s*["']/i, 'HTML SSR não deve conter atributos inline style=');
@@ -486,9 +489,10 @@ test('W2-FE-04: SSR hardened (CSP sem unsafe-inline, htmx-config, hx-disable, if
     assert.match(html, /<iframe[\s\S]*?id="reader-sandbox-frame"[\s\S]*?sandbox=""/);
     assert.doesNotMatch(html, /allow-scripts|allow-same-origin/i);
     assert.match(html, /id="reader-ask-form"/);
-    assert.match(html, /Perguntar sobre esta página/);
+    assert.match(html, /Ask about this page/);
     assert.match(html, /id="reader-open-external-btn"/);
-    assert.match(html, /Abrir página interativa/);
+    assert.match(html, /Open interactive page/);
+    assert.match(html, /id="ui-lang-select"/);
 
     // 4.7 Onboarding Wizard, 5-Tier Model Manager & Settings Modal landmarks + ARIA
     assert.match(html, /id="onboarding-modal"[\s\S]*?role="dialog"[\s\S]*?aria-modal="true"/);
@@ -872,8 +876,12 @@ test('W2-FE-06: package.json files inclui desktop-bridge.js, contrato Rust real 
     console
   };
 
+  const i18nJsSrc = fs.readFileSync(path.join(PROJECT_ROOT, 'public', 'i18n.js'), 'utf-8');
   const appJsSrc = fs.readFileSync(path.join(PROJECT_ROOT, 'public', 'app.js'), 'utf-8');
-  vm.runInNewContext(appJsSrc, sandbox);
+  const vmCtx = vm.createContext(sandbox);
+  vm.runInContext(i18nJsSrc, vmCtx);
+  fakeWin.DeepEvilI18n = vmCtx.DeepEvilI18n;
+  vm.runInContext(appJsSrc, vmCtx);
 
   // Dispara clique no botão Hardware (#open-onboarding-btn) e aguarda resolução das Promises
   const openOnboardingBtn = doc.getElementById('open-onboarding-btn');
@@ -891,10 +899,10 @@ test('W2-FE-06: package.json files inclui desktop-bridge.js, contrato Rust real 
   assert.ok(recCard, 'Card do modelo 27B recomendado deve ser renderizado');
   assert.equal(recCard.classList.contains('is-recommended'), true);
   assert.equal(recCard.classList.contains('is-selected'), true);
-  assert.match(recCard.textContent, /Recomendado/);
-  assert.match(recCard.textContent, /Compatível \(GPU\)/);
+  assert.match(recCard.textContent, /Recommended/);
+  assert.match(recCard.textContent, /Compatible \(GPU\)/);
 
-  // W2-4: Abre Model Manager (#top-bar-llm-badge) e valida llamaState: "running" -> "Ativo · cuda" + de-pill-ok
+  // W2-4: Abre Model Manager (#top-bar-llm-badge) e valida llamaState: "running" -> "Active · cuda" + de-pill-ok
   const topBadgeBtn = doc.getElementById('top-bar-llm-badge');
   for (const fn of listenersDoc.get('click') || []) {
     fn({ target: topBadgeBtn, preventDefault: () => {} });
@@ -902,7 +910,7 @@ test('W2-FE-06: package.json files inclui desktop-bridge.js, contrato Rust real 
   await new Promise((r) => setTimeout(r, 20));
 
   const runtimeBadge = doc.getElementById('mm-runtime-state-badge');
-  assert.equal(runtimeBadge.textContent, 'Ativo · cuda');
+  assert.equal(runtimeBadge.textContent, 'Active · cuda');
   assert.match(runtimeBadge.className, /\bde-pill-ok\b/);
 
   // 6.4 [BAIXA-04] HTML profundamente aninhado (120 níveis) em GET /api/sources/:id/reader sem stack overflow

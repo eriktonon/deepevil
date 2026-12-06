@@ -78,6 +78,7 @@ package() {
   cp -a src "${app_root}/src"
   cp -a node_modules "${app_root}/node_modules"
 
+  install -Dm644 public/i18n.js "${app_root}/public/i18n.js"
   install -Dm644 public/app.js "${app_root}/public/app.js"
   install -Dm644 public/desktop-bridge.js "${app_root}/public/desktop-bridge.js"
   install -Dm644 public/styles.css "${app_root}/public/styles.css"

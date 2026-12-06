@@ -581,16 +581,23 @@ test('6. Botão de Tradução com IA (/turns/:turnId/translate) traduz o Markdow
     durationMs: 1200
   });
 
-  // Verifica que o botão data-translate-turn e o seletor de idioma estão presentes no HTML do rodapé
+  // Verifica que o botão data-translate-turn e o seletor de idioma estão presentes no HTML do rodapé (EN default + pt-BR)
   const footnotesHtml = renderTurnSourcesFootnotes(turn.id, sources, {
     status: 'completed',
     question: conv.title
   });
   assert.match(footnotesHtml, /data-translate-turn="1"/);
   assert.match(footnotesHtml, /id="translate-lang-1"/);
-  assert.match(footnotesHtml, /Traduzir/);
+  assert.match(footnotesHtml, /Translate/);
   assert.doesNotMatch(footnotesHtml, /Traduzir com IA/);
   assert.doesNotMatch(footnotesHtml, /Qdrant Vector Synced/);
+
+  const footnotesHtmlPt = renderTurnSourcesFootnotes(turn.id, sources, {
+    uiLang: 'pt-BR',
+    status: 'completed',
+    question: conv.title
+  });
+  assert.match(footnotesHtmlPt, /Traduzir/);
 
   let llmTranslateCalls = 0;
   const app = createApp({
@@ -972,7 +979,7 @@ test('11. Otimização #5: Botão Regerar (/turns/:turnId/rewrite) troca LLM reu
     assert.equal(stopJson.stopped, true);
 
     const stoppedSse = await streamPromise;
-    assert.match(stoppedSse, /Geração interrompida pelo operador/);
+    assert.match(stoppedSse, /Generation stopped by operator|Geração interrompida pelo operador/);
   } finally {
     server.close();
     db.close();
@@ -1316,7 +1323,22 @@ test('16. Expansão Global 7 Polos (US·CN·DE·JP·KR·RU·BR), Seletor de Idio
     sources: []
   });
   assert.match(turnCardHtml, /turn-lang-badge/);
-  assert.match(turnCardHtml, /Headlines &amp; Síntese: PT-BR/);
+  assert.match(turnCardHtml, /Headlines &amp; Synthesis: PT-BR/);
+
+  const turnCardHtmlPt = renderTurnCard(
+    {
+      id: 42,
+      question: 'Como funcionam grafos de conhecimento?',
+      search_query: 'knowledge graph',
+      search_scope: 'global',
+      search_lang: 'pt-BR',
+      status: 'completed',
+      answer_markdown: 'Resumo [1].',
+      sources: []
+    },
+    { uiLang: 'pt-BR' }
+  );
+  assert.match(turnCardHtmlPt, /Headlines &amp; Síntese: PT-BR/);
 });
 
 test('17. Zero CS-Hardcode & Classificação Multidisciplinar em 8 Domínios (Política, Economia, Desenvolvimento, Arquitetura, Urbanismo, Geografia, Física Nuclear, Computação Quântica)', () => {

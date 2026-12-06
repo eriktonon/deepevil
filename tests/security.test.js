@@ -753,7 +753,7 @@ test('APP-06: validação estrita de entrada em /translate, /translate/stream, /
 
     const missingStreamRes = await fetch(`${baseUrl}/stream/99999`);
     assert.equal(missingStreamRes.status, 200);
-    assert.match(await missingStreamRes.text(), /Turno não encontrado/);
+    assert.match(await missingStreamRes.text(), /Turn not found|Turno não encontrado/);
 
     const completedStreamRes = await fetch(`${baseUrl}/stream/${turn.id}`);
     assert.equal(completedStreamRes.status, 200);

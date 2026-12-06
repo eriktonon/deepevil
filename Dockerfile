@@ -34,6 +34,7 @@ COPY package.json ./package.json
 COPY bin ./bin
 COPY catalog ./catalog
 COPY src ./src
+COPY public/i18n.js ./public/i18n.js
 COPY public/app.js ./public/app.js
 COPY public/desktop-bridge.js ./public/desktop-bridge.js
 COPY public/styles.css ./public/styles.css

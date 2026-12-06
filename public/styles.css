@@ -2678,6 +2678,53 @@ body.no-scroll {
   transform: scale(0.97);
 }
 
+.topbar-lang-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 8px 0 9px;
+  border-radius: var(--radius-sm);
+  background: var(--btn-surface);
+  border: 1px solid var(--btn-border);
+  box-shadow: var(--btn-shadow);
+  color: var(--text-secondary);
+  transition:
+    background 150ms var(--ease-out),
+    border-color 150ms var(--ease-out),
+    color 150ms var(--ease-out);
+}
+
+.topbar-lang-pill:hover,
+.topbar-lang-pill:focus-within {
+  background: var(--btn-surface-hover);
+  border-color: var(--btn-border-hover);
+  color: var(--text-primary);
+}
+
+.topbar-lang-icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.topbar-lang-select {
+  background: transparent;
+  border: none;
+  color: inherit;
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  padding: 2px 2px 2px 0;
+  outline: none;
+}
+
+.topbar-lang-select option {
+  background: #141418;
+  color: #f5f5f7;
+}
+
 /* Runtime / OOM Fallback Alert Banner */
 .runtime-alert-banner {
   max-width: 960px;

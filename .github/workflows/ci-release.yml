@@ -297,9 +297,39 @@ jobs:
           sha256sum -c SHA256SUMS.txt
           ls -lh
 
+      - name: Clean stale untagged drafts before publishing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          gh api "repos/${GITHUB_REPOSITORY}/releases" --paginate \
+            --jq ".[] | select(.draft == true and (.name == \"${TAG}\" or (.name | startswith(\"DeepEvil ${TAG}\")))) | .id" \
+            | while read -r rel_id; do
+                [ -n "${rel_id}" ] || continue
+                echo "Deleting stale draft release #${rel_id} for ${TAG}..."
+                gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${rel_id}" || true
+              done
+
       - name: Publish GitHub Release with SHA-256 checksums
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
+          name: "DeepEvil ${{ github.ref_name }} — Sovereign Desktop AI Research Engine"
+          body: |
+            ## DeepEvil ${{ github.ref_name }} — Sovereign Desktop AI Research Engine
+
+            Installable, local-first desktop AI research engine powered by Tauri v2 + Rust, an embedded `llama-server` GPU/CPU runtime (`CUDA 13.5`, `CUDA 12.8`, `Vulkan`, `Metal`, `CPU`), a sovereign 5-tier `eriktonon/*` model catalog with 0-Copy Ollama blob reuse, 7-pole worldwide web federation (`US`, `CN`, `DE`, `JP`, `KR`, `RU`, `BR`), on-demand Lightpanda SPA extraction, and zero-ABI `node:sqlite` + FTS5 local memory.
+
+            ### Highlights
+            - **Full 9-Language UI & Synthesis**: Native English default with OS locale auto-detection, 1-click top-bar language switcher, live Linux `ksni` system tray localization, and live SSE translation across `en`, `pt-BR`, `es`, `fr`, `de`, `ja`, `ko`, `zh`, and `ru`.
+            - **Embedded `llama-server` & 5-Tier `eriktonon/*` Catalog**: Automatic hardware probe (`--list-devices`), SHA-256 verified OCI + Hugging Face downloads, 0-Copy (`FICLONE`/hardlink) Ollama blob reuse, `-ngl` OOM backoff (`99 -> 32 -> 16 -> 0`), idle VRAM auto-unload, and live model hot-swap.
+            - **Sandboxed Split-View Source Reader**: Strict `<iframe sandbox="" srcdoc="...">` side reader with `linkedom` AST sanitization, cryptographic `<UNTRUSTED_WEB_SOURCE_*>` prompt-injection isolation for "Ask about this page", and `.incognito(true)` zero-IPC auxiliary windows.
+            - **Hardened Local-First Architecture**: Dual-mode loopback auth (`HttpOnly; SameSite=Strict`), exact-port Tauri v2 ACL, Rust SSRF egress proxy, anti-CAPTCHA sentinel, `0700`/`0600` XDG/AppData isolation, and zero telemetry.
+
+            ### Verify Checksums
+            ```bash
+            sha256sum -c SHA256SUMS.txt --ignore-missing
+            ```
           generate_release_notes: true
           prerelease: false
           make_latest: true

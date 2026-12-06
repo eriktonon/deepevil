@@ -150,10 +150,70 @@ pub struct UiConfig {
     pub minimize_to_tray: bool,
 }
 
+/// Canonicalizes a UI/synthesis locale code into one of the 9 supported DeepEvil locales.
+pub fn normalize_ui_language(raw: &str) -> Option<&'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 32 || trimmed.chars().any(|c| c.is_control()) {
+        return None;
+    }
+    let clean = trimmed
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .split('@')
+        .next()
+        .unwrap_or("")
+        .replace('_', "-")
+        .to_ascii_lowercase();
+
+    if clean == "en" || clean.starts_with("en-") {
+        Some("en")
+    } else if clean == "pt" || clean.starts_with("pt-") {
+        Some("pt-BR")
+    } else if clean == "es" || clean.starts_with("es-") {
+        Some("es")
+    } else if clean == "fr" || clean.starts_with("fr-") {
+        Some("fr")
+    } else if clean == "de" || clean.starts_with("de-") {
+        Some("de")
+    } else if clean == "ja" || clean.starts_with("ja-") {
+        Some("ja")
+    } else if clean == "ko" || clean.starts_with("ko-") {
+        Some("ko")
+    } else if clean == "zh" || clean.starts_with("zh-") {
+        Some("zh")
+    } else if clean == "ru" || clean.starts_with("ru-") {
+        Some("ru")
+    } else {
+        None
+    }
+}
+
+/// Detects the initial UI language from `DEEPEVIL_UI_LANG` or POSIX locale environment variables,
+/// falling back to `"en"` (and always deterministic `"en"` during `cargo test`).
+pub fn detect_system_ui_language() -> String {
+    if let Ok(explicit) = std::env::var("DEEPEVIL_UI_LANG") {
+        if let Some(code) = normalize_ui_language(&explicit) {
+            return code.to_string();
+        }
+    }
+    if cfg!(test) {
+        return "en".to_string();
+    }
+    for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Ok(val) = std::env::var(key) {
+            if let Some(code) = normalize_ui_language(&val) {
+                return code.to_string();
+            }
+        }
+    }
+    "en".to_string()
+}
+
 impl Default for UiConfig {
     fn default() -> Self {
         Self {
-            language: "pt-BR".to_string(),
+            language: detect_system_ui_language(),
             default_focus: "web".to_string(),
             default_scope: "global".to_string(),
             minimize_to_tray: true,
@@ -1027,11 +1087,10 @@ pub fn validate_and_apply_patch(
 
     if let Some(ui) = patch.ui {
         if let Some(lang) = ui.language {
-            let clean = lang.trim().to_string();
-            if clean.is_empty() || clean.len() > 16 || clean.chars().any(|c| c.is_control()) {
+            let Some(canonical) = normalize_ui_language(&lang) else {
                 return Err(AppError::InvalidConfig("Invalid UI language".into()));
-            }
-            next.ui.language = clean;
+            };
+            next.ui.language = canonical.to_string();
         }
         if let Some(focus) = ui.default_focus {
             let clean = focus.trim().to_ascii_lowercase();
@@ -1226,5 +1285,22 @@ mod tests {
         assert_eq!(count_json, "32");
         let parsed_count: GpuLayersConfig = serde_json::from_str(&count_json).unwrap();
         assert_eq!(parsed_count, GpuLayersConfig::Count(32));
+    }
+
+    #[test]
+    fn ui_language_normalization_and_default_english() {
+        assert_eq!(UiConfig::default().language, "en");
+        assert_eq!(normalize_ui_language("en_US.UTF-8"), Some("en"));
+        assert_eq!(normalize_ui_language("pt_BR.UTF-8"), Some("pt-BR"));
+        assert_eq!(normalize_ui_language("pt"), Some("pt-BR"));
+        assert_eq!(normalize_ui_language("es-MX"), Some("es"));
+        assert_eq!(normalize_ui_language("fr_FR"), Some("fr"));
+        assert_eq!(normalize_ui_language("de-DE"), Some("de"));
+        assert_eq!(normalize_ui_language("ja_JP.UTF-8"), Some("ja"));
+        assert_eq!(normalize_ui_language("ko_KR"), Some("ko"));
+        assert_eq!(normalize_ui_language("zh_CN"), Some("zh"));
+        assert_eq!(normalize_ui_language("ru_RU"), Some("ru"));
+        assert_eq!(normalize_ui_language("xx-INVALID"), None);
+        assert_eq!(normalize_ui_language(""), None);
     }
 }

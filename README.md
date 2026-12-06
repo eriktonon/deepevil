@@ -1,157 +1,319 @@
-# DeepEvil v2.0.0 — Sovereign Installable AI Research Engine & Desktop App
+# DeepEvil v2.0.0: Sovereign Desktop AI Research Engine
 
 [![Version: v2.0.0](https://img.shields.io/badge/Version-v2.0.0-141418?style=for-the-badge&labelColor=0a0a0c&color=c99e56)](https://github.com/eriktonon/deepevil/releases/tag/v2.0.0)
 [![Desktop: Tauri v2 + Rust](https://img.shields.io/badge/Desktop-Tauri_v2_%2B_Rust-1b1b21?style=for-the-badge&labelColor=0a0a0c&color=7da4e0)](./src-tauri)
-[![Tests: 129/129 Passing](https://img.shields.io/badge/Tests-129%2F129_Passing_(Node_%2B_Rust_%2B_Foundry)-141418?style=for-the-badge&labelColor=0a0a0c&color=69b385)](./tests)
+[![Tests: 135/135 Passing](https://img.shields.io/badge/Tests-135%2F135_Passing-141418?style=for-the-badge&labelColor=0a0a0c&color=69b385)](./tests)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-141418?style=for-the-badge&labelColor=0a0a0c&color=de7368)](./LICENSE)
 
-<p align="left">
-  <strong>Architected by Erik Tonon</strong> · <strong>EdgeSearch &amp; PE-AGENTS-IBM Ecosystem</strong><br>
-  <em>Tauri v2 Native Desktop · Embedded <code>llama-server</code> (CUDA / Vulkan / Metal / CPU) · Sovereign 5-Tier Catalog (<code>eriktonon/*</code>) with 0-Copy Ollama Reuse · 7-Pole Worldwide Research Federation · Split-View Source Reader · Zero-ABI <code>node:sqlite</code> + FTS5 · Zero Telemetry</em>
-</p>
+DeepEvil v2.0.0 is an installable, low-overhead desktop AI research engine combining 7-pole worldwide web search, on-demand Lightpanda SPA extraction, an embedded `llama-server` GPU/CPU runtime, and zero-ABI `node:sqlite` + FTS5 local memory. It operates as a self-contained application with no mandatory Ollama daemon, no external vector database, no cloud API lock-in, and zero telemetry.
+
+Measured on an NVIDIA RTX 5080 (16 GB VRAM, auto-provisioned CUDA 13.5), DeepEvil sustains `123.4 tok/s` on `eriktonon/deepseek-v4.1-flash-1017:9b` and `73.5 tok/s` on `eriktonon/bonsai-2-uncensored:27b`, while shipping a `47 MiB` zstd Linux AppImage (`~15 MiB` stripped Rust desktop shell).
 
 ---
 
-## O que é o DeepEvil v2.0?
+## What Changed in v2.0
 
-O **DeepEvil (`v2.0.0`)** evoluiu de um servidor web local para uma **aplicação desktop completa, leve e instalável** (*Research Engine + AI Headless Browser + Embedded Local LLM*), sem dependência obrigatória de daemon Ollama ou banco vetorial externo e com **zero telemetria**.
-
-### Novidades Principais da Versão `v2.0.0`
-
-1. **Shell Desktop Nativo em Tauri v2 + Rust (`src-tauri/`)**
-   - Binário otimizado (`~15 MiB` em Linux x86_64) com bandeja nativa pure-Rust (`ksni` DBus StatusNotifierItem), integração Freedesktop/Wayland, `WEBKIT_DISABLE_DMABUF_RENDERER=1` para NVIDIA/Wayland e `PR_SET_PDEATHSIG` anti-processos órfãos.
-   - Autenticação loopback **Dual-Mode** (`/_auth/bootstrap` nonce atômico -> cookie `HttpOnly; SameSite=Strict` port-scoped) e ACL Tauri v2 travada na porta efêmera exata (`http://127.0.0.1:<porta>/*`, zero wildcards).
-
-2. **Motor LLM Embutido (`llama-server`) com Auto-Provisionamento GPU Verificado**
-   - Sonda real `--list-devices` e provisão automática verificada por SHA-256 para **CUDA 13.x / CUDA 12.8 / Vulkan / Metal / CPU** (materialização segura de `.so` sem symlinks).
-   - Fallback determinístico de OOM em `-ngl` (`99 -> 32 -> 16 -> 0`), `--no-webui`, `--reasoning-budget 0`, lazy auto-wake idempotente, hot-swap de modelos sem reiniciar o app e auto-unload por ociosidade para liberar VRAM.
-
-3. **Catálogo Soberano 5 Tiers (`eriktonon/*`) + Reuso Ollama 0-Copy**
-   - Catálogo em [catalog/models.json](./catalog/models.json) travado exclusivamente em modelos `eriktonon/*` (`Eco 2B`, `Leve 4B`, `Equilibrado 8B/9B`, `Padrão Search 9B`, `Deep Research 27B/30B`) com download via **Ollama OCI Registry** + fallback **Hugging Face** e verificação SHA-256 obrigatória.
-   - **Reuso 0-Copy (`FICLONE` CoW / hardlink)** automático de blobs já presentes em `~/.ollama/models/blobs`, `/var/lib/ollama/blobs` e `/usr/share/ollama/.ollama/models/blobs` — sem duplicar gigabytes em disco e sem mutar o cache do Ollama.
-   - **First-Run Hardware Onboarding Wizard** e **Model Manager UI** recomendando o tier ideal considerando **VRAM livre real** (`vram_free_mib`).
-
-4. **Split-View Source Reader + Janelas Auxiliares Isoladas + Fallback SPA Lightpanda**
-   - Painel lateral em tela dividida renderizando trechos sanitizados via AST `linkedom` em `<iframe sandbox="">` (zero `allow-scripts`, zero `allow-same-origin`, CSP sem `'unsafe-inline'`) e mini-compositor **"Perguntar sobre esta página"** protegido com delimitador criptográfico anti-prompt-injection (`<UNTRUSTED_WEB_SOURCE_nonce>`).
-   - Botão **"Abrir página interativa"** abre uma janela auxiliar anônima (`.incognito(true)`), sem IPC Tauri, restrita a `https://` porta `443` com validação DNS SSRF fail-closed.
-   - Fallback sob demanda via **Lightpanda** (atrás de proxy de saída Rust SSRF-enforcing com sentinela anti-CAPTCHA) e degradação graciosa para Readability + conhecimento local direto quando 0 fontes web forem extraíveis.
-
-5. **Persistência Zero-ABI (`node:sqlite` + FTS5) & XDG/AppData Isolado**
-   - Remoção definitiva do addon C++ `better-sqlite3` (`-41 MB` e fim de quebras de ABI V8 em Arch rolling): persistência nativa via `node:sqlite` (`DatabaseSync`) + índice **FTS5 BM25** (`/api/memory/search`) em `$XDG_DATA_HOME/deepevil/deepevil.sqlite` (`0700`/`0600`), com Qdrant opcional opt-in (`standalone-fts5`).
-   - Busca multipolar 7 polos (`US · CN · DE · JP · KR · RU · BR`) reforçada com **Bing RSS keyless** anti-envenenamento e fallback automático para o modelo local.
-
-6. **Empacotamento Multi-OS, CI Dual & LLM Foundry**
-   - Arch/Preceptor OS [PKGBUILD](./packaging/arch/PKGBUILD) (com `optdepends` para `ggml-cuda`/`ggml-vulkan`), Linux [AppImage](./packaging/appimage/build-appimage.sh) (`<= 80 MiB`), [Dockerfile](./Dockerfile) Node 22.23.5 hardened (zero toolchain C++), [docker-compose.yml](./docker-compose.yml) com perfis opt-in, pipelines [.gitlab-ci.yml](./.gitlab-ci.yml) e [.github/workflows/ci-release.yml](./.github/workflows/ci-release.yml).
+| Dimension | v1.3.0 (Local Web Server) | v2.0.0 (Installable Sovereign Desktop) |
+| :--- | :--- | :--- |
+| **Shell & Distribution** | Manual Node.js checkout opened in an external browser | Native Tauri v2 + Rust desktop app (`AppImage`, `.deb`, Arch `PKGBUILD`, `.msi`, `.dmg`), pure-Rust `ksni` Linux tray, Wayland/NVIDIA DMABUF safeguard, `PR_SET_PDEATHSIG` anti-orphan supervision |
+| **LLM Runtime** | External Ollama daemon required on port `11434` | Embedded `llama-server` sidecar with `--list-devices` probe, SHA-256 verified GPU/CPU auto-provisioning (CUDA 13.5 / CUDA 12.8 / Vulkan / Metal / CPU), `-ngl` OOM backoff (`99 -> 32 -> 16 -> 0`), idle VRAM auto-unload, and live hot-swap |
+| **Model Catalog & Storage** | Unpinned local Ollama tags managed manually via CLI | Sovereign 5-tier `eriktonon/*` catalog ([catalog/models.json](./catalog/models.json)) with OCI Registry + Hugging Face fallback, mandatory SHA-256 checks, and 0-Copy (`FICLONE`/hardlink) Ollama blob reuse |
+| **Persistence & Memory** | Native C++ `better-sqlite3` addon + external Qdrant | Zero-ABI built-in `node:sqlite` (`DatabaseSync` WAL) + FTS5 BM25 local search in isolated XDG/AppData (`0700`/`0600`), removing `41 MB` of native build deps; Qdrant strictly opt-in |
+| **Web Extraction & Reader** | Static Readability fetch + outbound links in system browser | 7-pole federation (`US`, `CN`, `DE`, `JP`, `KR`, `RU`, `BR`) + keyless Bing RSS, on-demand Lightpanda SPA extraction, sandboxed Split-View Source Reader (`<iframe sandbox="">`), and isolated `.incognito(true)` auxiliary windows |
+| **Multi-Language UI & Synthesis** | Hardcoded `pt-BR` interface labels | Full 9-language UI and synthesis (`en`, `pt-BR`, `es`, `fr`, `de`, `ja`, `ko`, `zh`, `ru`) powered by a shared zero-dependency i18n engine (`public/i18n.js`), OS locale auto-detection (English default), 1-click top-bar switcher, live Rust tray localization, and live SSE translation |
+| **Security Posture** | Localhost HTTP server without per-instance desktop ACL | Dual-mode loopback auth (`/_auth/bootstrap` nonce to port-scoped `HttpOnly; SameSite=Strict` cookie), exact-port Tauri v2 ACL (zero wildcards), Rust SSRF egress proxy, anti-CAPTCHA sentinel, and cryptographic anti-prompt-injection delimiters |
 
 ---
 
-## Interface (`Graphite & Obsidian Sovereign Dark` · WCAG 2.1 AAA)
+## Interface & Visual Tour
 
-### 1. Tela Inicial — Graphite Sovereign Dark, Wordmark Mineral & Botões Usinados
-![DeepEvil Home Screen](./public/screenshots/deepevil-home.png)
+The desktop shell renders the Graphite Sovereign Dark theme (WCAG 2.1 AAA text contrast, `72ch` prose column) with full 9-language localization (`en`, `pt-BR`, `es`, `fr`, `de`, `ja`, `ko`, `zh`, `ru`). DeepEvil defaults to English, auto-detects OS locale on first launch, and switches interface chrome, modals, reader labels, and the Linux system tray live via the top-bar language selector or Settings.
 
-### 2. Visão de Pesquisa & Síntese — Fontes Verificadas com Badges Âmbar-Champagne & Leitura `72ch` AAA
-![DeepEvil 7-Pole Global Research](./public/screenshots/deepevil-p2p-research.png)
+### 1. Desktop Home Screen
+![DeepEvil v2.0 Desktop Home Screen](./public/screenshots/v2-home.png)
+*Graphite Sovereign Dark workspace showing the mineral wordmark, the 2-Tier Command Deck (7-pole scope, synthesis language, focus mode, searchable model combobox), the top-bar model badge alongside Tiers, the 1-click 9-language switcher (`EN`), and Settings, plus the collapsible history sidebar bound to `127.0.0.1`.*
 
-### 3. Rodapé de Citações Verificadas, Trechos Extraídos & Barra de Ações Táticas
-![DeepEvil Verified Footnotes & Tactical Action Bar](./public/screenshots/deepevil-3d-github.png)
+### 2. 7-Pole Worldwide Research & Sandboxed Split-View Source Reader
+![DeepEvil v2.0 7-Pole Research and Sandboxed Split-View Source Reader](./public/screenshots/v2-research-split-reader.png)
+*Verified multi-region sources (`docs.kernel.org` [US], `lwn.net` [DE], `ebpf.io` [JP], `kernel.org` [BR]) with inline `[1][2]` citations next to the `<iframe sandbox="">` split reader, the interactive auxiliary window launcher, and the prompt-injection-isolated "Ask about this page" composer.*
+
+### 3. First-Run Hardware Onboarding Wizard
+![DeepEvil v2.0 First-Run Hardware Onboarding Wizard](./public/screenshots/v2-hardware-onboarding.png)
+*Automatic hardware probe shown on an Intel Core i9-13900K (`125 GB` RAM) and NVIDIA GeForce RTX 5080 (`16 GB` VRAM, CUDA), paired with VRAM-aware tier selection (`eriktonon/deepseek-v4.1-flash-1017:9b`) and the 0-Copy Ollama blob reuse option.*
+
+### 4. Sovereign 5-Tier `eriktonon/*` Model Manager
+![DeepEvil v2.0 Sovereign 5-Tier Model Manager](./public/screenshots/v2-model-manager.png)
+*Five-tier catalog view with live runtime status (`Active · cuda`, `-ngl 99`, auto-unload timer), Installed/Download/Ollama 0-Copy badges, RAM/VRAM/context budgets, and live model hot-swap without restarting the app.*
 
 ---
 
-## Instalação & Execução
+## Sovereign 5-Tier Model Catalog (`eriktonon/*`)
 
-### Opção 1: Instaladores Prontos (Releases)
-Baixe os artefatos verificados por `SHA256SUMS.txt` em [GitHub Releases](https://github.com/eriktonon/deepevil/releases):
-- **Linux:** `.AppImage` (`<= 80 MiB`), `.deb` ou Arch/Preceptor OS `PKGBUILD` (`packaging/arch/PKGBUILD`)
-- **Windows:** `.msi`
-- **macOS (Apple Silicon):** `.dmg`
+All embedded models are pinned by SHA-256 digest in [catalog/models.json](./catalog/models.json) under the `eriktonon/*` namespace and run with `--flash-attn on`, `q8_0` KV cache quantization, `--temp 0.10`, and `--reasoning-budget 0` (`thinkMode: "off"`).
 
-### Opção 2: Rodar o Desktop a partir do Código-Fonte (Linux / Arch / Ubuntu)
+| Tier | Model ID | Size | Min RAM / VRAM | Context | Role |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Eco** | `eriktonon/bonsai-2-uncensored:2b` | `521.4 MiB` | `4 GB RAM / CPU-only` | `8K` (`8192`) | Minimal footprint CPU fallback (`4-8 GB RAM`) |
+| **Light** | `eriktonon/bonsai-2-uncensored:4b` | `1.13 GiB` | `8 GB RAM / 4 GB VRAM` | `12K` (`12288`) | Entry GPUs and `8-12 GB RAM` laptops |
+| **Balanced** | `eriktonon/bonsai-2-uncensored:9b` | `2.38 GiB` | `8 GB RAM / 6 GB VRAM` | `16K` (`16384`) | Fast synthesis on `6-8 GB VRAM` GPUs |
+| **Balanced (Enterprise)** | `eriktonon/granite4.2-uncensored:8b` | `4.98 GiB` | `12 GB RAM / 6 GB VRAM` | `16K` (`16384`) | Alternative structured synthesis (`6-8 GB VRAM`) |
+| **Standard Search (Default)** | `eriktonon/deepseek-v4.1-flash-1017:9b` | `5.24 GiB` | `12 GB RAM / 8 GB VRAM` | `16K` (`16384`) | Flagship search & citation (`123.4 tok/s` on RTX 5080 CUDA 13.5) |
+| **Deep Research** | `eriktonon/bonsai-2-uncensored:27b` | `7.10 GiB` | `16 GB RAM / 16 GB VRAM` | `24K` (`24576`) | High-depth multi-source synthesis (`73.5 tok/s` on RTX 5080 CUDA 13.5) |
+| **Deep Research Max** | `eriktonon/granite4.2-uncensored:30b-q3` | `13.16 GiB` | `24 GB RAM / 24 GB VRAM` | `24K` (`24576`) | Maximum-capacity local synthesis (`24 GB+ VRAM`) |
 
-**Pré-requisitos:** Node.js `>= 22.5` (com `node:sqlite`), Rust stable + Cargo, `webkit2gtk-4.1`, `gtk3`, `libsoup3`.
+### Verified Downloads & 0-Copy Ollama Blob Reuse
+
+Models pull from the Ollama OCI Registry (`registry.ollama.ai`) with automatic fallback to Hugging Face (`huggingface.co`), restricted to an explicit host allowlist. Every downloaded weight file is hashed and matched against its catalog SHA-256 digest before activation.
+
+Before downloading anything over the network, the supervisor scans `$OLLAMA_MODELS/blobs`, `~/.ollama/models/blobs`, `/var/lib/ollama/blobs`, and `/usr/share/ollama/.ollama/models/blobs`. Matching blobs are verified and materialized through `FICLONE` copy-on-write or hardlink so gigabytes are never duplicated on disk and Ollama's store stays untouched.
+
+Official `llama-server` (`b13029`) and `lightpanda` (`1.0.7`) runtime packs are pinned by both archive and binary SHA-256 in [catalog/runtimes.json](./catalog/runtimes.json) across Linux (CUDA 13.5, CUDA 12.8, Vulkan, CPU), macOS Apple Silicon (Metal), and Windows (Vulkan, CPU).
+
+---
+
+## Installation & Quick Start
+
+### Option 1: Prebuilt Multi-OS Releases
+Download verified installers and checksums from [GitHub Releases (`v2.0.0`)](https://github.com/eriktonon/deepevil/releases/tag/v2.0.0):
+
+| Platform | Artifact | Notes |
+| :--- | :--- | :--- |
+| **Linux (Portable)** | `DeepEvil-2.0.0-x86_64.AppImage` | `47 MiB` zstd SquashFS bundle (enforced `<= 80 MiB` CI budget) |
+| **Linux (Debian / Ubuntu)** | `DeepEvil_2.0.0_amd64.deb` | System package with Freedesktop `.desktop` entry |
+| **Linux (Arch / Preceptor OS)** | [`packaging/arch/PKGBUILD`](./packaging/arch/PKGBUILD) | Native build with `optdepends` for `llama.cpp`, `ggml-cuda`, `ggml-vulkan`, and `systemd --user` unit |
+| **Windows (x86_64)** | `DeepEvil_2.0.0_x64_en-US.msi` | Windows MSI installer |
+| **macOS (Apple Silicon)** | `DeepEvil_2.0.0_aarch64.dmg` | Apple Silicon disk image with Metal backend provisioning |
+| **Source Archive** | `deepevil-v2.0.0.tar.gz` | Signed/checksummed release tarball |
+
+Verify artifact integrity before running:
+
+```bash
+sha256sum -c SHA256SUMS.txt --ignore-missing
+chmod +x DeepEvil-2.0.0-x86_64.AppImage
+./DeepEvil-2.0.0-x86_64.AppImage
+```
+
+### Option 2: Build Desktop from Source
+**Prerequisites**:
+- Node.js `>= 22.5` (with built-in `node:sqlite` + FTS5)
+- Rust stable (`>= 1.89`) and Cargo
+- Linux system libraries: `webkit2gtk-4.1`, `gtk3`, `libsoup3`, `pkgconf`
 
 ```bash
 git clone https://github.com/eriktonon/deepevil.git
 cd deepevil
 npm ci --ignore-scripts
 
-# Validar Core Node (72 testes) e Supervisor Rust (42 testes + clippy)
-npm test
-cargo test --manifest-path src-tauri/Cargo.toml --locked
-cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
-
-# Compilar e abrir o DeepEvil v2.0 Desktop
+# Build the Tauri v2 desktop binary in locked release mode
 cargo build --manifest-path src-tauri/Cargo.toml --release --locked --bin deepevil-desktop
+
+# Launch DeepEvil v2.0 Desktop against the local checkout
 DEEPEVIL_APP_ROOT="$PWD" ./src-tauri/target/release/deepevil-desktop
 ```
 
-### Opção 3: Modo Servidor Headless / CLI (`deepevil-server`)
+### Option 3: Headless Server & CLI (`deepevil-server`)
+Run the Node Core Worker standalone without the desktop shell:
 
 ```bash
+# Run built-in runtime, SQLite FTS5, catalog, and vendored HTMX integrity checks
 node bin/deepevil-server.js doctor --json
+
+# Start the loopback research server
 node bin/deepevil-server.js start --port 3000 --host 127.0.0.1
 ```
 
-### Opção 4: Docker Hardened (Standalone ou Perfis Opt-In)
+Optional CLI overrides: `--config-dir <dir>`, `--data-dir <dir>`, `--db-path <path>`.
+
+### Option 4: Hardened Docker Compose
+The default stack runs standalone on a digest-pinned `node:22.23.5-alpine3.23` image (zero C++ toolchain, non-root `node` user, read-only root filesystem, `cap_drop: [ALL]`, `no-new-privileges:true`), bound to `127.0.0.1:8240` with SQLite FTS5 memory:
 
 ```bash
-# Standalone (SQLite FTS5, sem dependência externa)
+# Standalone default (SQLite FTS5 + keyless 7-pole search)
 docker compose up -d --build
 
-# Com perfis opcionais (SearXNG, Qdrant e/ou Ollama)
-docker compose --profile searxng --profile qdrant up -d
+# Opt-in companion profiles (each image is digest-pinned and loopback-bound)
+docker compose --profile searxng up -d
+docker compose --profile qdrant up -d
+docker compose --profile legacy-ollama up -d
 ```
 
 ---
 
-## Arquitetura do Sistema (`v2.0.0`)
+## Architecture & Security Model
 
 ```mermaid
 flowchart LR
-    SHELL["Tauri v2 Desktop Shell (Rust)\nTray ksni · Hardware Probe · OCI SHA-256 Downloader\nEgress SSRF Proxy · Navigation Lock"]
-    UI["DeepEvil UI v2.0 (Graphite Sovereign Dark)\nOnboarding · 5-Tier Manager · Split-View <iframe sandbox=''>"]
-    CORE["Core Worker (Node.js >= 22.5 + Express)\n127.0.0.1:<ephemeral> · Dual-Mode Auth"]
-    LLAMA["Sidecar llama-server\nCUDA / Vulkan / Metal / CPU\n5-Tier eriktonon/* (0-Copy Ollama)"]
-    SEARCH["7-Pole Research Federation\nDDG · Bing RSS · GNews · Wikipedia QID\nOpenAlex · ArXiv · GitHub · Yandex/Runet"]
-    EXT["Extrator Readability + Lightpanda SPA\n(via Rust Egress Proxy SSRF + Anti-CAPTCHA)"]
-    SQLITE[("SQLite WAL + FTS5\n(node:sqlite · Zero C++ ABI)")]
-    AUX["Auxiliary Reader Window\n(.incognito(true) · HTTPS:443 · Zero IPC)"]
+    SHELL["Tauri v2 Desktop Shell (Rust)\nksni Tray / Hardware Probe / OCI SHA-256\nSSRF Egress Proxy / Navigation Lock"]
+    UI["DeepEvil UI v2.0\nOnboarding / 5-Tier Manager\nSandboxed Split-View Reader"]
+    CORE["Core Worker (Node.js >= 22.5)\n127.0.0.1 Ephemeral Port\nDual-Mode Loopback Auth"]
+    LLAMA["Embedded llama-server\nCUDA / Vulkan / Metal / CPU\n5-Tier eriktonon/* (0-Copy Ollama)"]
+    SEARCH["7-Pole Worldwide Federation\nDDG / Bing RSS / GNews / Wikipedia QID\nOpenAlex / ArXiv / GitHub / Runet"]
+    EXT["Tier-1 Readability + Tier-2 Lightpanda\nRust Egress Proxy + Anti-CAPTCHA"]
+    SQLITE[("node:sqlite WAL + FTS5\nZero-ABI Local Memory\n0700/0600 XDG / AppData")]
+    AUX["Auxiliary Reader Window\nIncognito / HTTPS 443 / Zero IPC"]
 
     SHELL --> UI
-    SHELL -->|"supervisiona + PR_SET_PDEATHSIG"| CORE
-    SHELL -->|"supervisiona + OOM -ngl backoff"| LLAMA
-    SHELL -->|"Abre fonte externa"| AUX
-    UI <-->|"htmx + SSE + IPC ACL exata"| CORE
+    SHELL -->|"supervises + PR_SET_PDEATHSIG"| CORE
+    SHELL -->|"supervises + OOM -ngl backoff"| LLAMA
+    SHELL -->|"opens external source"| AUX
+    UI <-->|"htmx + SSE + exact-port ACL"| CORE
     CORE --> SEARCH --> EXT
     CORE <-->|"OpenAI SSE Bearer"| LLAMA
-    CORE <-->|"0700/0600 XDG"| SQLITE
+    CORE <-->|"BM25 + WAL"| SQLITE
+```
+
+### Security Invariants
+
+| Boundary | Enforcement Mechanism |
+| :--- | :--- |
+| **Dual-Mode Loopback Auth** | Desktop startup exchanges a single-use cryptographic nonce at `GET /_auth/bootstrap` for a port-scoped `HttpOnly; SameSite=Strict` cookie (using `<meta http-equiv="refresh">` for WebKitGTK cookie commitment). Sidecar and programmatic calls use constant-time Bearer validation. |
+| **Exact-Port Tauri v2 ACL** | Privileged IPC (`src-tauri/capabilities/default.json`, 11 explicit commands) applies only to the `"main"` window. Wildcards (`127.0.0.1:*`) are rejected; `CapabilityBuilder` binds the exact ephemeral Core Worker port at launch, and `.on_navigation` permits only `tauri://localhost/*`, `http://127.0.0.1:<core_port>/*`, and exact `about:srcdoc` / `about:blank` subframes. |
+| **Sandboxed Split-View Reader** | Extracted source HTML passes through a `linkedom` AST sanitizer and renders inside `<iframe sandbox="" srcdoc="...">` with zero `allow-scripts`, zero `allow-same-origin`, and strict CSP without `'unsafe-inline'`. `POST /api/sources/:sourceId/ask` wraps untrusted web content in a per-request cryptographic nonce tag (`<UNTRUSTED_WEB_SOURCE_<nonce>>`). |
+| **Auxiliary Browser Windows** | External pages open in unprivileged `reader-aux-*` windows (max 3 concurrent) with `.incognito(true)` ephemeral storage, zero Tauri IPC capabilities, popup/download denial, strict `https://` port `443` enforcement, and fail-closed DNS SSRF checks on every redirect. |
+| **Rust Egress Proxy & Anti-CAPTCHA** | Lightpanda refuses execution without `DEEPEVIL_EGRESS_PROXY` (`ERR_LIGHTPANDA_EGRESS_PROXY_REQUIRED`). The authenticated proxy blocks loopback, RFC 1918, link-local, cloud metadata (`169.254.169.254`), and `.local`/`.internal` targets. The anti-CAPTCHA sentinel detects Cloudflare Turnstile, hCaptcha, reCAPTCHA, DDoS-Guard, and DataDome challenges and falls back cleanly without attempting bypass. |
+| **Supply-Chain & Filesystem** | Model weights and GPU runtime packs require allowlisted hosts, SHA-256 verification, and zero-symlink `.so` extraction. User data and config paths enforce `0700`/`0600` POSIX permissions under XDG/AppData. `llama-server` runs with `--no-webui` and automatic `-ngl` OOM backoff (`99 -> 32 -> 16 -> 0`). |
+| **Telemetry** | Zero usage tracking, crash reporting, or external cloud calls unless explicitly configured. |
+
+---
+
+## HTTP API Endpoints
+
+| Method | Path | Purpose |
+| :--- | :--- | :--- |
+| `GET` | `/` | Main desktop and web interface (Command Deck, model controls, Split-View Source Reader) |
+| `GET` | `/_auth/bootstrap` | Exchanges single-use desktop nonce for a port-scoped `HttpOnly; SameSite=Strict` cookie |
+| `GET` | `/health` | Standalone health status (`node:sqlite`, `llama-server`/Ollama, Lightpanda, optional Qdrant) |
+| `POST` | `/ask` | Starts a 7-pole research turn or contextual follow-up |
+| `GET` | `/stream/:turnId` | Server-Sent Events stream (`status`, `sources`, `answer`, `done`) with automatic local LLM fallback when 0 web sources are extractable |
+| `POST` | `/api/search` | Canonical JSON 7-pole research endpoint for integrations and SDK clients |
+| `GET` | `/api/sources/:sourceId/reader` | Returns `linkedom`-sanitized excerpt and isolated `sandboxSrcdoc` HTML for the split reader |
+| `POST` | `/api/sources/:sourceId/ask` | Creates a source-anchored turn wrapped in `<UNTRUSTED_WEB_SOURCE_<nonce>>` |
+| `GET` | `/api/memory/search` | Offline local search across saved turns via SQLite FTS5 BM25 |
+| `GET` | `/api/models` | Lists the `eriktonon/*` catalog enriched with installed, 0-Copy Ollama, and active status |
+| `POST` | `/api/runtime/active-model` | Synchronizes active model state between the Rust supervisor and Core Worker during live hot-swap |
+| `GET` / `PATCH` | `/api/settings` | Masked read and `0600`-persisted update of non-privileged runtime preferences |
+| `GET` / `DELETE` | `/conversations/:id` | Loads (also aliased at `/c/:id`) or deletes a conversation across SQLite and optional Qdrant |
+| `POST` | `/turns/:turnId/rewrite` | Re-generates an answer with another model using cached sources (`0ms` web search) |
+| `POST` | `/turns/:turnId/stop` | Immediately aborts active streaming generation for a turn |
+| `GET` | `/turns/:turnId/translate/stream` | Streams SSE translation (`pt-BR`, `en`, `es`, `fr`, `de`, `ja`, `ko`, `zh`, `ru`) preserving inline `[1][2]` citations |
+| `GET` | `/turns/:turnId/export.md` | Exports the full research dossier and cited sources as Markdown |
+
+---
+
+## Environment Variables
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `HOST` | `127.0.0.1` | Loopback bind address for `deepevil-server` |
+| `PORT` | `3000` | HTTP port in headless mode (desktop supervisor assigns an ephemeral loopback port) |
+| `LLM_PROVIDER` | `llama-server` | Active inference provider (`llama-server`, `ollama`, `anthropic`, `openai`) |
+| `LLAMA_BASE_URL` | `http://127.0.0.1:8081` | OpenAI-compatible base URL for `llama-server` |
+| `LLAMA_MODEL` | `eriktonon/deepseek-v4.1-flash-1017:9b` | Default sovereign model identifier |
+| `LLAMA_CTX_SIZE` | `16384` | Context window size passed to `llama-server` |
+| `LLAMA_API_KEY` | *(supervisor-injected)* | Bearer token required by `llama-server` (auto-generated in desktop mode) |
+| `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Local Ollama endpoint when `LLM_PROVIDER=ollama` |
+| `OLLAMA_MODEL` | `eriktonon/deepseek-v4.1-flash-1017:9b` | Model tag when using the Ollama provider |
+| `SEARCH_PROVIDER` | `keyless` | Web federation backend (`keyless`, `searxng`, `brave`) |
+| `SEARXNG_URL` | `http://127.0.0.1:8888` | Local SearXNG endpoint when `SEARCH_PROVIDER=searxng` |
+| `BRAVE_SEARCH_API_KEY` | *(empty)* | Optional Brave Search API key when `SEARCH_PROVIDER=brave` |
+| `LIGHTPANDA_ENABLED` | `true` | Enables Tier-2 on-demand SPA extraction (requires `DEEPEVIL_EGRESS_PROXY`) |
+| `LIGHTPANDA_TIMEOUT_MS` | `8000` | Per-page Lightpanda extraction timeout in milliseconds |
+| `DEEPEVIL_EGRESS_PROXY` | *(supervisor-injected)* | Authenticated Rust SSRF egress proxy URL required for Lightpanda |
+| `PAGE_FETCH_TIMEOUT_MS` | `6500` | Tier-1 HTTP fetch timeout per source in milliseconds |
+| `MAX_CHARS_PER_SOURCE` | `5500` | Maximum extracted character budget retained per source |
+| `DB_PATH` | *(OS XDG / AppData)* | Explicit override for the `deepevil.sqlite` database path |
+| `DEEPEVIL_DATA_DIR` | *(OS XDG / AppData)* | Override user-isolated data directory (`0700`) |
+| `DEEPEVIL_CONFIG_DIR` | *(OS XDG / AppData)* | Override user-isolated config directory (`0700`/`0600`) |
+| `QDRANT_ENABLED` | `false` | Enables opt-in Qdrant vector sync alongside SQLite FTS5 |
+| `QDRANT_URL` | `http://127.0.0.1:6333` | Qdrant HTTP URL when `QDRANT_ENABLED=true` |
+| `QDRANT_COLLECTION` | `deepevil_conversations_v2` | Target Qdrant collection name |
+| `DEEPEVIL_APP_ROOT` | *(auto-detected)* | Explicit repository root when running `deepevil-desktop` from a source build |
+| `DEEPEVIL_UI_LANG` | `en` *(or OS locale)* | Explicit UI language override (`en`, `pt-BR`, `es`, `fr`, `de`, `ja`, `ko`, `zh`, `ru`) |
+| `WEBKIT_DISABLE_DMABUF_RENDERER` | `1` *(auto-set on Linux)* | Disables WebKitGTK DMABUF rendering to prevent NVIDIA/Wayland blank frames |
+
+---
+
+## Project Structure
+
+```text
+deepevil/
+├── bin/
+│   └── deepevil-server.js       # Headless daemon CLI & `doctor` integrity checker
+├── catalog/
+│   ├── models.json              # Sovereign 5-tier eriktonon/* SHA-256 catalog
+│   └── runtimes.json            # Pinned llama-server (CUDA/Vulkan/Metal/CPU) & Lightpanda packs
+├── packaging/
+│   ├── appimage/                # zstd AppImage builder (<= 80 MiB gate) & AppRun
+│   └── arch/                    # Arch/Preceptor OS PKGBUILD, .desktop, systemd --user unit
+├── public/
+│   ├── i18n.js                  # Shared zero-dependency 9-language i18n engine (Node SSR + Browser)
+│   ├── app.js                   # Frontend controller, SSE client, Split-View Reader, language switcher
+│   ├── desktop-bridge.js        # Tauri v2 IPC bridge (hardware probe, model manager, aux windows)
+│   ├── styles.css               # Graphite Sovereign Dark theme (WCAG 2.1 AAA)
+│   ├── vendor/htmx.min.js       # Vendored HTMX verified by SHA-256
+│   └── screenshots/             # Native English v2.0 release UI captures
+├── src/
+│   ├── server.js                # Express loopback server, Dual-Mode auth, SSE & REST routes
+│   ├── db.js                    # Zero-ABI node:sqlite WAL + FTS5 BM25 persistence
+│   ├── search.js                # 7-pole worldwide federation + keyless Bing RSS
+│   ├── search/                  # Query planner, translator, dedup, and reranker
+│   ├── extractor.js             # Tier-1 Readability, linkedom AST sanitizer, anti-CAPTCHA sentinel
+│   ├── lightpanda.js            # Fail-closed Tier-2 Lightpanda SPA extractor
+│   ├── llm.js                   # OpenAI SSE / llama-server / Ollama / Claude / GPT synthesis
+│   ├── catalog.js               # Catalog loader & namespace/digest validator
+│   ├── paths.js                 # Cross-platform XDG/AppData resolver (0700/0600)
+│   ├── security.js              # SSRF, CSP, auth token, and output sanitization guards
+│   ├── render.js                # Server-side HTML templates & source card renderer
+│   └── qdrant.js                # Opt-in Qdrant vector synchronization
+├── src-tauri/
+│   ├── Cargo.toml               # Rust desktop supervisor crate (edition 2021, MSRV 1.89)
+│   ├── capabilities/default.json # Exact-window Tauri v2 IPC capability manifest
+│   └── src/
+│       ├── main.rs / lib.rs     # Desktop entry point, Wayland DMABUF guard, IPC commands
+│       ├── supervisor/          # core_worker, llama (-ngl backoff), lightpanda supervisors
+│       ├── downloader.rs        # OCI + HF SHA-256 downloader & 0-Copy Ollama blob linker
+│       ├── egress_proxy.rs      # Authenticated SSRF-enforcing HTTP/CONNECT egress proxy
+│       ├── hardware.rs          # CPU/RAM/GPU --list-devices probe & VRAM tier advisor
+│       ├── windows.rs           # Main navigation lock & isolated .incognito(true) aux windows
+│       ├── tray.rs              # Pure-Rust ksni DBus StatusNotifierItem tray
+│       └── config.rs            # Persistent settings & Ollama blob path discovery
+├── tests/                       # 76 Node tests (FTS5, security, i18n, eval, UI, packaging)
+├── Dockerfile                   # Hardened multi-stage Node 22.23.5 Alpine image
+└── docker-compose.yml           # Standalone-first compose with opt-in companion profiles
 ```
 
 ---
 
-## Endpoints Principais
+## Testing & Verification
 
-| Método | Rota | Descrição |
-| :--- | :--- | :--- |
-| `GET` | `/` | Interface principal do **DeepEvil v2.0** (Command Deck, Modais Desktop UX e Split-View Source Reader) |
-| `GET` | `/_auth/bootstrap` | Troca nonce único de inicialização Desktop por cookie `HttpOnly; SameSite=Strict` port-scoped |
-| `POST` | `/ask` | Inicia um novo turno de pesquisa multipolar ou *follow-up* mantendo o contexto |
-| `GET` | `/stream/:turnId` | Stream SSE em tempo real (`status`, `sources`, `answer`, `done`) com Frame Batching e fallback local |
-| `POST` | `/api/search` | Contrato JSON canônico de busca multipolar (consumido por integrações e `deepevil-sdk`) |
-| `GET` | `/api/sources/:id/reader` | Retorna trecho sanitizado via AST `linkedom` e `sandboxSrcdoc` isolado para o painel leitor |
-| `POST` | `/api/sources/:id/ask` | Cria turno ancorado exclusivamente na fonte com delimitador criptográfico anti-prompt-injection |
-| `GET` | `/api/memory/search` | Busca local 100% offline via **SQLite FTS5 BM25** |
-| `GET` | `/api/models` | Lista o catálogo soberano `eriktonon/*` enriquecido com status local/0-Copy e modelos ativos |
-| `GET` / `PATCH` | `/api/settings` | Leitura mascarada e atualização segura (`0600`) de preferências não-privilegiadas |
-| `POST` | `/turns/:turnId/rewrite` | Regera resposta com outro modelo reutilizando fontes em cache (`0ms` de busca web) |
-| `POST` | `/turns/:turnId/stop` | Interrompe imediatamente a geração em andamento |
-| `GET` | `/turns/:turnId/translate/stream` | Tradução via SSE (`pt-BR`, `en`, `es`, `fr`, `de`, `ja`, `ko`, `zh`, `ru`) preservando citações `[1][2]` |
-| `GET` | `/turns/:turnId/export.md` | Exporta o dossiê completo com fontes em Markdown (`.md`) |
-| `GET` | `/health` | Healthcheck BTM standalone (`node:sqlite` + `llama-server`/Ollama + Lightpanda + Qdrant opt-in) |
+The v2.0.0 release passes `135/135` automated checks (`76` Node core/security/FTS5/i18n/UI/packaging tests, `44` Rust Tauri supervisor/SSRF/downloader/OOM/tray tests, and `15` LLM Foundry search evaluation tests) with `0` Clippy warnings.
+
+```bash
+# 1. Node Core Worker suite (76 tests)
+npm test
+
+# 2. Rust Tauri supervisor, SSRF proxy, OOM backoff & downloader suite (44 tests)
+cargo test --manifest-path src-tauri/Cargo.toml --locked
+
+# 3. Strict Rust lint gate (0 warnings)
+cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
+
+# 4. Runtime environment, node:sqlite FTS5, catalog & vendored asset check
+node bin/deepevil-server.js doctor --json
+```
 
 ---
 
-## Licença & Autor
+## Contributing
 
-Desenvolvido por **Erik Tonon** ([`@eriktonon`](https://github.com/eriktonon) · [`ollama.com/eriktonon`](https://ollama.com/eriktonon))  
-Licenciado sob **Apache License 2.0** — veja o arquivo [LICENSE](LICENSE).
+1. Create a focused branch from `main` using `feat/<scope>`, `fix/<scope>`, or `docs/<scope>`.
+2. Follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat(reader): ...`, `fix(supervisor): ...`, `docs: ...`).
+3. Ensure `npm test`, `cargo test --manifest-path src-tauri/Cargo.toml --locked`, and `cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings` pass with zero failures before opening a pull request.
+4. Keep catalog changes pinned by SHA-256 digest and avoid introducing external telemetry or unpinned binary URLs.
+
+---
+
+## License
+
+Architected and maintained by **Erik Tonon** ([`@eriktonon`](https://github.com/eriktonon) · [`ollama.com/eriktonon`](https://ollama.com/eriktonon)).  
+Licensed under the **Apache License 2.0**. See [LICENSE](./LICENSE) for details.

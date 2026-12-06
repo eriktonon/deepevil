@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { adoptLegacyDatabase } = require('./db');
+const { DEFAULT_UI_LANG, detectEnvUiLang } = require('../public/i18n');
 
 const PROJECT_ROOT = path.resolve(__dirname, '..');
 const O_NOFOLLOW = fs.constants.O_NOFOLLOW || 0;
@@ -40,7 +41,7 @@ const DEFAULT_CONFIG = Object.freeze({
     qdrantUrl: ''
   }),
   ui: Object.freeze({
-    language: 'pt-BR',
+    language: DEFAULT_UI_LANG,
     defaultFocus: 'web',
     defaultScope: 'global',
     minimizeToTray: true
@@ -364,6 +365,7 @@ function writeConfigAtomic(configPath, obj) {
  */
 function readConfig(env = process.env, options = {}) {
   const defaults = cloneDefaultConfig();
+  defaults.ui.language = detectEnvUiLang(env);
   const paths = resolveAppPaths(env, options);
   const targetPath = options.configPath ? path.resolve(options.configPath) : paths.configPath;
 

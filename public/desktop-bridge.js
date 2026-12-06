@@ -23,6 +23,14 @@
     const nav = deps.navigator !== undefined ? deps.navigator : (typeof navigator !== 'undefined' ? navigator : null);
     const fetchFn = deps.fetch || (typeof fetch === 'function' ? fetch.bind(globalScope) : null);
 
+    function tBridge(key, fallback) {
+      if (win && win.DeepEvilI18n && typeof win.DeepEvilI18n.tClient === 'function') {
+        const res = win.DeepEvilI18n.tClient(key);
+        if (res && res !== key) return res;
+      }
+      return fallback;
+    }
+
     function getTauriInternals() {
       if (!win || !win.__TAURI_INTERNALS__) return null;
       if (typeof win.__TAURI_INTERNALS__.invoke !== 'function') return null;
@@ -196,7 +204,7 @@
         return {
           desktop: false,
           supported: false,
-          cpuModel: 'Modo Navegador Web (Headless)',
+          cpuModel: tBridge('rt_web_mode', 'Web Mode (local server)'),
           physicalCores: cores,
           totalRamMiB: devMemGb > 0 ? Math.round(devMemGb * 1024) : 0,
           availableRamMiB: 0,
@@ -237,7 +245,7 @@
             ok: false,
             unsupportedInWeb: true,
             code: 'ERR_DESKTOP_ONLY',
-            error: 'Download gerenciado de modelos GGUF está disponível no aplicativo DeepEvil Desktop.'
+            error: tBridge('mm_desktop_only_dl', 'Managed GGUF download requires DeepEvil Desktop')
           };
         }
         return invokeTauri('install_model', {
@@ -344,7 +352,7 @@
             ok: false,
             unsupportedInWeb: true,
             code: 'ERR_DESKTOP_ONLY',
-            error: 'Descarregamento manual de VRAM está disponível no DeepEvil Desktop.'
+            error: tBridge('mm_unload_unavailable', 'VRAM unload is unavailable in this mode.')
           };
         }
         return invokeTauri('unload_llm_now', {});
@@ -396,7 +404,7 @@
         return {
           ok: false,
           status: res.status,
-          error: (res.body && res.body.error) || 'Não foi possível carregar configurações.'
+          error: (res.body && res.body.error) || tBridge('settings_load_error', 'Unable to load current settings.')
         };
       },
 
@@ -433,7 +441,7 @@
           ok: false,
           status: res.status,
           code: res.body && res.body.code,
-          error: (res.body && res.body.error) || 'Falha ao salvar configurações.'
+          error: (res.body && res.body.error) || tBridge('settings_save_error', 'Unable to save settings.')
         };
       },
 

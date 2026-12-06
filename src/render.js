@@ -4,6 +4,13 @@ const crypto = require('node:crypto');
 const { Marked } = require('marked');
 const { sanitizeCitations } = require('./llm');
 const { escapeHtml, safeHttpUrl } = require('./security');
+const {
+  DEFAULT_UI_LANG,
+  SUPPORTED_UI_LANGUAGES,
+  normalizeUiLang,
+  t,
+  formatRelativeTime: formatRelativeTimeI18n
+} = require('../public/i18n');
 
 /**
  * Folha de estilos estática para o <iframe sandbox="" srcdoc="..."> do Split-View Source Reader.
@@ -33,26 +40,21 @@ const READER_SANDBOX_STYLE_CSP_HASH = `sha256-${crypto
   .update(READER_SANDBOX_CSS, 'utf8')
   .digest('base64')}`;
 
-function buildReaderSandboxSrcdoc(sanitizedExcerptHtml, title = '') {
-  const safeTitle = escapeHtml(String(title || 'Fonte verificada'));
+function buildReaderSandboxSrcdoc(sanitizedExcerptHtml, title = '', uiLang = DEFAULT_UI_LANG) {
+  const lang = normalizeUiLang(uiLang);
+  const safeTitle = escapeHtml(String(title || t(lang, 'sources_verified_title_fallback')));
   const bodyContent = String(sanitizedExcerptHtml || '').trim() ||
-    '<p class="reader-empty">Nenhum trecho textual disponível para esta fonte.</p>';
-  return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src '${READER_SANDBOX_STYLE_CSP_HASH}'; base-uri 'none'; form-action 'none'"><title>${safeTitle}</title><style>${READER_SANDBOX_CSS}</style></head><body><main>${bodyContent}</main></body></html>`;
+    `<p class="reader-empty">${escapeHtml(t(lang, 'reader_empty'))}</p>`;
+  return `<!DOCTYPE html><html lang="${escapeHtml(lang)}"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src '${READER_SANDBOX_STYLE_CSP_HASH}'; base-uri 'none'; form-action 'none'"><title>${safeTitle}</title><style>${READER_SANDBOX_CSS}</style></head><body><main>${bodyContent}</main></body></html>`;
 }
 
 const POLE_PREFIX_REGEX = /^\[(?:(?:🇺🇸|🇨🇳|🇩🇪|🇯🇵|🇰🇷|🇷🇺|🇧🇷|🌍)\s*)?([A-Z]{2})\]\s*/;
 
-const SUPPORTED_SEARCH_LANGUAGES = [
-  { code: 'pt-BR', label: 'Português (BR)' },
-  { code: 'en', label: 'English (US)' },
-  { code: 'es', label: 'Español (ES)' },
-  { code: 'fr', label: 'Français (FR)' },
-  { code: 'de', label: 'Deutsch (DE)' },
-  { code: 'ja', label: '日本語 (JA)' },
-  { code: 'ko', label: '한국어 (KO)' },
-  { code: 'zh', label: '中文 (ZH)' },
-  { code: 'ru', label: 'Русский (RU)' }
-];
+const SUPPORTED_SEARCH_LANGUAGES = SUPPORTED_UI_LANGUAGES.map((item) => ({
+  code: item.code,
+  shortLabel: item.shortLabel,
+  label: item.label
+}));
 
 /**
  * Renderiza o wordmark "DeepEvil" com direção Obsidian Editorial Técnico
@@ -115,28 +117,8 @@ function parseSourcePoleAndTitle(rawTitle = '', countryPole = '') {
   };
 }
 
-function formatRelativeTime(dateStr) {
-  if (!dateStr) return '';
-  const raw = String(dateStr).trim();
-  const isoLike = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}$/.test(raw)
-    ? `${raw.replace(' ', 'T')}Z`
-    : raw;
-  const parsed = new Date(isoLike);
-  if (Number.isNaN(parsed.getTime())) return '';
-
-  const diffMs = Date.now() - parsed.getTime();
-  const diffSec = Math.floor(diffMs / 1000);
-  if (diffSec < 60) return 'Agora';
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `Há ${diffMin} min`;
-  const diffHours = Math.floor(diffMin / 60);
-  if (diffHours < 24) return `Há ${diffHours}h`;
-  const diffDays = Math.floor(diffHours / 24);
-  if (diffDays === 1) return 'Ontem';
-  if (diffDays < 7) return `Há ${diffDays} dias`;
-  const dd = String(parsed.getDate()).padStart(2, '0');
-  const mm = String(parsed.getMonth() + 1).padStart(2, '0');
-  return `${dd}/${mm}`;
+function formatRelativeTime(dateStr, uiLang = DEFAULT_UI_LANG) {
+  return formatRelativeTimeI18n(dateStr, uiLang);
 }
 
 function formatLatexMathInline(rawLatex) {
@@ -198,10 +180,11 @@ function closeUnbalancedFences(markdown) {
  * Renderiza a faixa horizontal superior de cards de fontes (Sources Strip)
  * logo acima da síntese, conectada às notas de rodapé (#source-{turnId}-{idx}).
  */
-function renderTopSourcesStrip(turnId, sources = []) {
+function renderTopSourcesStrip(turnId, sources = [], uiLang = DEFAULT_UI_LANG) {
   if (!Array.isArray(sources) || sources.length === 0) {
     return '';
   }
+  const lang = normalizeUiLang(uiLang);
 
   const cardsHtml = sources
     .map((src, i) => {
@@ -237,10 +220,10 @@ function renderTopSourcesStrip(turnId, sources = []) {
     .join('');
 
   return `
-    <div class="top-sources-strip" aria-label="Fontes verificadas da resposta">
+    <div class="top-sources-strip" aria-label="${escapeHtml(t(lang, 'sources_strip_aria'))}">
       <div class="top-sources-header">
-        <span class="top-sources-label">Fontes verificadas <span class="top-sources-count tabular-nums">${sources.length}</span></span>
-        <span class="top-sources-sub">Clique em uma fonte para inspecionar o trecho extraído</span>
+        <span class="top-sources-label">${escapeHtml(t(lang, 'sources_verified'))} <span class="top-sources-count tabular-nums">${sources.length}</span></span>
+        <span class="top-sources-sub">${escapeHtml(t(lang, 'sources_click_hint'))}</span>
       </div>
       <div class="top-sources-grid">
         ${cardsHtml}
@@ -252,12 +235,13 @@ function renderTopSourcesStrip(turnId, sources = []) {
 /**
  * Renderiza um esqueleto shimmer editorial enquanto o primeiro token ainda não chegou (TTFT).
  */
-function renderAnswerSkeleton() {
+function renderAnswerSkeleton(uiLang = DEFAULT_UI_LANG) {
+  const lang = normalizeUiLang(uiLang);
   return `
     <div class="answer-skeleton" aria-hidden="true">
       <div class="skeleton-header">
         <span class="skeleton-pulse-dot"></span>
-        <span class="skeleton-caption">Estruturando síntese verificada e cruzando citações…</span>
+        <span class="skeleton-caption">${escapeHtml(t(lang, 'skeleton_caption'))}</span>
       </div>
       <div class="skeleton-line skeleton-line-heading"></div>
       <div class="skeleton-line skeleton-line-full"></div>
@@ -272,7 +256,8 @@ function renderAnswerSkeleton() {
  * Substitui expressões matemáticas inline ($...$) e citações numéricas [1][2]
  * apenas sobre nós de texto fora de `<code>` e `<pre>`.
  */
-function injectMathAndCitationsIntoText(escapedText, turnId, validSourcesMap, seenFirstRef) {
+function injectMathAndCitationsIntoText(escapedText, turnId, validSourcesMap, seenFirstRef, uiLang = DEFAULT_UI_LANG) {
+  const lang = normalizeUiLang(uiLang);
   let out = String(escapedText || '');
 
   // Expressões matemáticas inline $...$
@@ -302,16 +287,16 @@ function injectMathAndCitationsIntoText(escapedText, turnId, validSourcesMap, se
       ? `<span class="pole-pill pole-${escapeHtml(iso.toLowerCase())}">${escapeHtml(iso)}</span>`
       : '';
     const openUrlHtml = safeSrcUrl !== '#'
-      ? `<a href="${escapeHtml(safeSrcUrl)}" target="_blank" rel="noopener noreferrer" class="citation-popover-open">Abrir fonte externa ↗</a>`
+      ? `<a href="${escapeHtml(safeSrcUrl)}" target="_blank" rel="noopener noreferrer" class="citation-popover-open">${escapeHtml(t(lang, 'sources_open_external'))}</a>`
       : '';
     const dbSourceId = Number(src.id);
     const dbSourceAttr = Number.isInteger(dbSourceId) && dbSourceId > 0
       ? ` data-db-source-id="${dbSourceId}"`
       : '';
 
-    const popoverHtml = `<span class="citation-popover" role="dialog" aria-label="Prévia da fonte ${idx}" aria-hidden="true" data-citation-popover="${turnId}-${idx}" hx-disable><span class="citation-popover-head"><span class="citation-popover-badge tabular-nums">[${idx}]</span>${polePill}<span class="citation-popover-domain">${escapeHtml(src.domain || '')}</span></span><span class="citation-popover-title">${escapeHtml(cleanTitle)}</span>${snippetPreview ? `<span class="citation-popover-excerpt">${escapeHtml(snippetPreview)}${hasMoreSnippet ? '…' : ''}</span>` : ''}${openUrlHtml}</span>`;
+    const popoverHtml = `<span class="citation-popover" role="dialog" aria-label="${escapeHtml(t(lang, 'sources_preview_aria', { idx }))}" aria-hidden="true" data-citation-popover="${turnId}-${idx}" hx-disable><span class="citation-popover-head"><span class="citation-popover-badge tabular-nums">[${idx}]</span>${polePill}<span class="citation-popover-domain">${escapeHtml(src.domain || '')}</span></span><span class="citation-popover-title">${escapeHtml(cleanTitle)}</span>${snippetPreview ? `<span class="citation-popover-excerpt">${escapeHtml(snippetPreview)}${hasMoreSnippet ? '…' : ''}</span>` : ''}${openUrlHtml}</span>`;
 
-    return `<sup class="footnote-ref"><a href="#source-${turnId}-${idx}"${refIdAttr} class="citation-link" data-source-id="source-${turnId}-${idx}"${dbSourceAttr} aria-label="${escapeHtml(`Fonte ${idx}: ${cleanTitle}`)}" title="${escapeHtml(tooltip)}">[${idx}]${hostHiddenSpan}</a>${popoverHtml}</sup>`;
+    return `<sup class="footnote-ref"><a href="#source-${turnId}-${idx}"${refIdAttr} class="citation-link" data-source-id="source-${turnId}-${idx}"${dbSourceAttr} aria-label="${escapeHtml(t(lang, 'sources_cite_aria', { idx, title: cleanTitle }))}" title="${escapeHtml(tooltip)}">[${idx}]${hostHiddenSpan}</a>${popoverHtml}</sup>`;
   });
 
   return out;
@@ -322,7 +307,8 @@ function injectMathAndCitationsIntoText(escapedText, turnId, validSourcesMap, se
  * customizado (XSS zero, safeHttpUrl, code fences abertos em streaming, tabelas acessíveis,
  * inline code protegido e citações numéricas compactas com popover flutuante).
  */
-function renderAnswerMarkdownWithFootnotes(markdownText, turnId, sources = []) {
+function renderAnswerMarkdownWithFootnotes(markdownText, turnId, sources = [], options = {}) {
+  const uiLang = normalizeUiLang(typeof options === 'string' ? options : options?.uiLang);
   const validSourcesMap = new Map();
   for (let i = 0; i < sources.length; i++) {
     const src = sources[i];
@@ -333,10 +319,10 @@ function renderAnswerMarkdownWithFootnotes(markdownText, turnId, sources = []) {
   }
 
   const sanitizedMd = sanitizeCitations(markdownText || '', validSourcesMap.size);
-  const topStripHtml = renderTopSourcesStrip(turnId, sources);
+  const topStripHtml = renderTopSourcesStrip(turnId, sources, uiLang);
 
   if (!sanitizedMd.trim()) {
-    return `${topStripHtml}\n${renderAnswerSkeleton()}`.trim();
+    return `${topStripHtml}\n${renderAnswerSkeleton(uiLang)}`.trim();
   }
 
   // Normaliza cabeçalhos redundantes do LLM e fecha code fences abertos durante streaming
@@ -375,15 +361,16 @@ function renderAnswerMarkdownWithFootnotes(markdownText, turnId, sources = []) {
           .split(/\s+/)[0]
           .replace(/[^a-zA-Z0-9_+#.-]/g, '')
           .slice(0, 24);
-        const langLabel = cleanLang || 'código';
+        const langLabel = cleanLang || t(uiLang, 'code_default_lang');
         const langAttr = cleanLang ? ` data-lang="${escapeHtml(cleanLang)}"` : '';
         const codeText = String(text || '').replace(/\n$/, '');
+        const copyCodeLabel = t(uiLang, 'code_copy');
 
         return `
           <div class="code-block-wrap">
             <div class="code-block-header">
               <span class="code-block-lang">${escapeHtml(langLabel)}</span>
-              <button type="button" class="code-copy-btn" data-copy-code="1" aria-label="Copiar código">Copiar código</button>
+              <button type="button" class="code-copy-btn" data-copy-code="1" aria-label="${escapeHtml(copyCodeLabel)}">${escapeHtml(copyCodeLabel)}</button>
             </div>
             <pre class="code-block"${langAttr}><code>${escapeHtml(codeText)}</code></pre>
           </div>
@@ -428,7 +415,7 @@ function renderAnswerMarkdownWithFootnotes(markdownText, turnId, sources = []) {
       listitem(item) {
         let content = '';
         if (item.task) {
-          const checkbox = `<input type="checkbox" class="answer-task-checkbox" disabled${item.checked ? ' checked' : ''} aria-label="Item de tarefa"> `;
+          const checkbox = `<input type="checkbox" class="answer-task-checkbox" disabled${item.checked ? ' checked' : ''} aria-label="${escapeHtml(t(uiLang, 'task_item_aria'))}"> `;
           if (item.loose && item.tokens.length > 0 && item.tokens[0].type === 'paragraph') {
             content = checkbox + this.parser.parse(item.tokens);
           } else {
@@ -457,7 +444,7 @@ function renderAnswerMarkdownWithFootnotes(markdownText, turnId, sources = []) {
         }
         const tbody = bodyRows ? `<tbody>${bodyRows}</tbody>` : '';
 
-        return `<div class="answer-table-wrap" role="region" aria-label="Tabela comparativa" tabindex="0"><table class="answer-table">${thead}${tbody}</table></div>\n`;
+        return `<div class="answer-table-wrap" role="region" aria-label="${escapeHtml(t(uiLang, 'table_aria'))}" tabindex="0"><table class="answer-table">${thead}${tbody}</table></div>\n`;
       },
 
       tablecell(cell) {
@@ -488,7 +475,7 @@ function renderAnswerMarkdownWithFootnotes(markdownText, turnId, sources = []) {
 
       image({ href, text }) {
         const safeHref = safeHttpUrl(href);
-        const altLabel = escapeHtml(text || 'Referência visual');
+        const altLabel = escapeHtml(text || t(uiLang, 'image_fallback_alt'));
         if (safeHref === '#') {
           return `<span class="answer-blocked-link">${altLabel}</span>`;
         }
@@ -500,7 +487,7 @@ function renderAnswerMarkdownWithFootnotes(markdownText, turnId, sources = []) {
           return this.parser.parseInline(token.tokens);
         }
         const safeText = token.escaped ? String(token.text || '') : escapeHtml(token.text || '');
-        return injectMathAndCitationsIntoText(safeText, turnId, validSourcesMap, seenFirstRef);
+        return injectMathAndCitationsIntoText(safeText, turnId, validSourcesMap, seenFirstRef, uiLang);
       }
     }
   });
@@ -562,17 +549,24 @@ function extractKeyConceptsFromTurn(sources = [], answerMarkdown = '', question 
  * Gera perguntas de acompanhamento (Follow-up) dinâmicas orientadas ao conteúdo real
  * das fontes e seções extraídas no idioma da consulta.
  */
-function buildContextualFollowUps(question = '', sources = [], answerMarkdown = '') {
+function buildContextualFollowUps(question = '', sources = [], answerMarkdown = '', uiLang = DEFAULT_UI_LANG) {
+  const lang = normalizeUiLang(uiLang);
   const q = String(question || '').trim();
   const lowerQ = q.toLowerCase();
-  const isSpanish =
+  const hasSpanishMarkers =
     /\b(septiembre|qué|cómo|cuáles|atentado|español|historia|cuándo|dónde|por qué)\b/i.test(lowerQ) ||
     sources.some((s) => /\b(espanol|elpais|bbc\.com\/mundo|infobae|rtve)\b/i.test(String(s.url || '')));
-  const isEnglish =
-    !isSpanish &&
-    /\b(what|how|why|when|where|architecture|performance|explained|between)\b/i.test(lowerQ);
+  const hasPortugueseMarkers =
+    /\b(como|quais|qual|por que|porque|diferença|funciona|graus|brasil|português|técnico)\b/i.test(lowerQ) ||
+    /[ãõç]/i.test(lowerQ);
+  const hasEnglishMarkers =
+    /\b(what|how|why|when|where|architecture|performance|explained|between|which|does)\b/i.test(lowerQ);
 
-  const topic = q.length > 58 ? `${q.slice(0, 55).trim()}…` : (q || 'este tema');
+  const isSpanish = hasSpanishMarkers || (!hasEnglishMarkers && !hasPortugueseMarkers && lang === 'es');
+  const isPortuguese = !isSpanish && (hasPortugueseMarkers || (!hasEnglishMarkers && lang === 'pt-BR'));
+
+  const fallbackTopic = isSpanish ? 'este tema' : isPortuguese ? 'este tema' : 'this topic';
+  const topic = q.length > 58 ? `${q.slice(0, 55).trim()}…` : (q || fallbackTopic);
   const concepts = extractKeyConceptsFromTurn(sources, answerMarkdown, q);
   const c1 = concepts[0] || null;
   const c2 = concepts[1] || null;
@@ -593,32 +587,32 @@ function buildContextualFollowUps(question = '', sources = [], answerMarkdown = 
     ];
   }
 
-  if (isEnglish) {
+  if (isPortuguese) {
     return [
       c1
-        ? `How does ${c1} impact the architecture and behavior of ${topic}?`
-        : `What are the key architectural trade-offs and edge cases of ${topic}?`,
+        ? `Como "${c1}" funciona na prática dentro do contexto de ${topic}?`
+        : `Quais são os detalhes técnicos mais críticos e a cronologia completa sobre ${topic}?`,
       c2
-        ? `Can you provide a deep-dive technical breakdown of ${c2}?`
-        : `How does ${topic} compare in real-world benchmarks and production workloads?`,
+        ? `Quais são os mecanismos internos e casos de uso de ${c2}?`
+        : `Quais foram as consequências práticas e o impacto de longo prazo de ${topic}?`,
       c3
-        ? `What are the security implications and failure modes involving ${c3}?`
-        : `What are the security implications and failure modes of ${topic}?`,
-      `How can ${topic} be optimized or mitigated in production environments?`
+        ? `Como as fontes extraídas detalham o papel de ${c3}?`
+        : `Como as diferentes fontes extraídas comparam as causas e desdobramentos de ${topic}?`,
+      `Quais pontos de atenção, falhas ou vulnerabilidades existem em torno de ${topic}?`
     ];
   }
 
   return [
     c1
-      ? `Como "${c1}" funciona na prática dentro do contexto de ${topic}?`
-      : `Quais são os detalhes técnicos mais críticos e a cronologia completa sobre ${topic}?`,
+      ? `How does ${c1} impact the architecture and behavior of ${topic}?`
+      : `What are the key architectural trade-offs and edge cases of ${topic}?`,
     c2
-      ? `Quais são os mecanismos internos e casos de uso de ${c2}?`
-      : `Quais foram as consequências práticas e o impacto de longo prazo de ${topic}?`,
+      ? `Can you provide a deep-dive technical breakdown of ${c2}?`
+      : `How does ${topic} compare in real-world benchmarks and production workloads?`,
     c3
-      ? `Como as fontes extraídas detalham o papel de ${c3}?`
-      : `Como as diferentes fontes extraídas comparam as causas e desdobramentos de ${topic}?`,
-    `Quais pontos de atenção, falhas ou vulnerabilidades existem em torno de ${topic}?`
+      ? `What are the security implications and failure modes involving ${c3}?`
+      : `What are the security implications and failure modes of ${topic}?`,
+    `How can ${topic} be optimized or mitigated in production environments?`
   ];
 }
 
@@ -628,48 +622,52 @@ function buildContextualFollowUps(question = '', sources = [], answerMarkdown = 
  */
 function renderTurnSourcesFootnotes(turnId, sources = [], meta = {}) {
   const status = meta.status || 'completed';
+  const uiLang = normalizeUiLang(meta.uiLang);
+  const retryLabel = t(uiLang, 'action_retry');
+  const copyLabel = t(uiLang, 'action_copy');
+  const rewriteLabel = t(uiLang, 'action_rewrite');
 
   const retryToolbarHtml =
     status === 'error'
       ? `
-        <div class="turn-action-bar turn-error-actions" aria-label="Ações de recuperação">
+        <div class="turn-action-bar turn-error-actions" aria-label="${escapeHtml(t(uiLang, 'actions_recovery_aria'))}">
           <button
             type="button"
             class="turn-action-btn turn-retry-btn"
             data-rewrite-turn="${turnId}"
-            data-orig-label="↻ Tentar novamente"
-            title="Tentar gerar esta resposta novamente"
+            data-orig-label="${escapeHtml(retryLabel)}"
+            title="${escapeHtml(t(uiLang, 'action_retry_title'))}"
           >
-            <span class="rewrite-btn-label">↻ Tentar novamente</span>
+            <span class="rewrite-btn-label">${escapeHtml(retryLabel)}</span>
           </button>
         </div>
       `
       : '';
 
   const translateOptionsHtml = SUPPORTED_SEARCH_LANGUAGES.map(
-    (item) => `<option value="${escapeHtml(item.code)}">${escapeHtml(item.label)}</option>`
+    (item) => `<option value="${escapeHtml(item.code)}"${item.code === uiLang ? ' selected' : ''}>${escapeHtml(item.label)}</option>`
   ).join('');
 
   const buildCompletedActionToolbar = (sourcesCount) => `
-        <div class="turn-action-bar" aria-label="Ações da resposta">
+        <div class="turn-action-bar" aria-label="${escapeHtml(t(uiLang, 'actions_aria'))}">
           <button
             type="button"
             class="turn-action-btn"
             data-copy-turn="${turnId}"
-            data-orig-label="Copiar"
-            title="Copiar resposta limpa para a área de transferência"
+            data-orig-label="${escapeHtml(copyLabel)}"
+            title="${escapeHtml(t(uiLang, 'action_copy_title'))}"
           >
-            <span class="copy-btn-label">Copiar</span>
+            <span class="copy-btn-label">${escapeHtml(copyLabel)}</span>
           </button>
 
           <button
             type="button"
             class="turn-action-btn turn-rewrite-btn"
             data-rewrite-turn="${turnId}"
-            data-orig-label="↻ Regerar"
-            title="Regerar resposta com o modelo selecionado"
+            data-orig-label="${escapeHtml(rewriteLabel)}"
+            title="${escapeHtml(t(uiLang, 'action_rewrite_title'))}"
           >
-            <span class="rewrite-btn-label">↻ Regerar</span>
+            <span class="rewrite-btn-label">${escapeHtml(rewriteLabel)}</span>
           </button>
 
           <a
@@ -678,23 +676,23 @@ function renderTurnSourcesFootnotes(turnId, sources = [], meta = {}) {
             class="turn-action-btn"
             data-export-turn="${turnId}"
             data-export-base="/turns/${turnId}/export.md"
-            title="Baixar relatório completo em Markdown (.md)"
+            title="${escapeHtml(t(uiLang, 'action_export_title'))}"
           >
-            <span>Exportar .md</span>
+            <span>${escapeHtml(t(uiLang, 'action_export'))}</span>
           </a>
 
-          <div class="turn-translate-group" role="group" aria-label="Traduzir resposta">
-            <label for="translate-lang-${turnId}" class="sr-only">Idioma para tradução</label>
-            <select id="translate-lang-${turnId}" class="turn-translate-select" title="Selecionar idioma de destino">
+          <div class="turn-translate-group" role="group" aria-label="${escapeHtml(t(uiLang, 'action_translate_group_aria'))}">
+            <label for="translate-lang-${turnId}" class="sr-only">${escapeHtml(t(uiLang, 'action_translate_lang_label'))}</label>
+            <select id="translate-lang-${turnId}" class="turn-translate-select" title="${escapeHtml(t(uiLang, 'action_translate_lang_title'))}">
               ${translateOptionsHtml}
             </select>
             <button
               type="button"
               class="turn-action-btn turn-translate-btn"
               data-translate-turn="${turnId}"
-              title="Traduzir esta resposta"
+              title="${escapeHtml(t(uiLang, 'action_translate_title'))}"
             >
-              <span class="translate-btn-label">Traduzir</span>
+              <span class="translate-btn-label">${escapeHtml(t(uiLang, 'action_translate'))}</span>
             </button>
             <button
               type="button"
@@ -702,15 +700,15 @@ function renderTurnSourcesFootnotes(turnId, sources = [], meta = {}) {
               class="turn-action-btn turn-restore-btn"
               data-restore-turn="${turnId}"
               hidden
-              title="Restaurar resposta no idioma original"
+              title="${escapeHtml(t(uiLang, 'action_restore_title'))}"
             >
-              <span>↺ Original</span>
+              <span>${escapeHtml(t(uiLang, 'action_restore'))}</span>
             </button>
           </div>
           ${sourcesCount > 0 ? `
-          <a href="#source-${turnId}-1" class="turn-action-btn turn-sources-jump" title="Ir para as fontes verificadas">
+          <a href="#source-${turnId}-1" class="turn-action-btn turn-sources-jump" title="${escapeHtml(t(uiLang, 'sources_jump_title'))}">
             <span class="status-dot-inline" aria-hidden="true"></span>
-            <span class="tabular-nums">${sourcesCount} ${sourcesCount === 1 ? 'fonte verificada' : 'fontes verificadas'}</span>
+            <span class="tabular-nums">${escapeHtml(sourcesCount === 1 ? t(uiLang, 'sources_verified_count_one') : t(uiLang, 'sources_verified_count_many', { count: sourcesCount }))}</span>
           </a>` : ''}
         </div>
       `;
@@ -720,34 +718,34 @@ function renderTurnSourcesFootnotes(turnId, sources = [], meta = {}) {
       return `
         <div class="sources-loading-skeleton">
           <span class="skeleton-dot" aria-hidden="true"></span>
-          <span>Coletando e extraindo fontes verificadas…</span>
+          <span>${escapeHtml(t(uiLang, 'sources_loading'))}</span>
         </div>
       `;
     }
     const emptyToolbarHtml = status === 'completed' ? buildCompletedActionToolbar(0) : retryToolbarHtml;
     return `
       ${emptyToolbarHtml}
-      <footer class="turn-footnotes turn-footnotes-empty" aria-label="Fontes da resposta">
+      <footer class="turn-footnotes turn-footnotes-empty" aria-label="${escapeHtml(t(uiLang, 'sources_empty_aria'))}">
         <div class="footnotes-empty-notice">
-          Respondido diretamente pelo modelo local (nenhuma página web externa aplicada a esta resposta).
+          ${escapeHtml(t(uiLang, 'sources_empty_notice'))}
         </div>
       </footer>
     `.trim();
   }
 
   const followUps = status === 'completed'
-    ? buildContextualFollowUps(meta.question || '', sources, meta.answerMarkdown || '')
+    ? buildContextualFollowUps(meta.question || '', sources, meta.answerMarkdown || '', uiLang)
     : [];
 
   const followUpsHtml =
     followUps.length > 0
       ? `
-        <section class="turn-followups" aria-label="Perguntas de acompanhamento sugeridas">
+        <section class="turn-followups" aria-label="${escapeHtml(t(uiLang, 'followups_aria'))}">
           <div class="followups-header">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="9 18 15 12 9 6"></polyline>
             </svg>
-            <h4 class="followups-title">Perguntas de acompanhamento</h4>
+            <h4 class="followups-title">${escapeHtml(t(uiLang, 'followups_title'))}</h4>
           </div>
           <div class="followups-list">
             ${followUps
@@ -793,13 +791,13 @@ function renderTurnSourcesFootnotes(turnId, sources = [], meta = {}) {
       const hasDbSourceId = Number.isInteger(dbSourceId) && dbSourceId > 0;
       const openReaderBtnHtml = hasDbSourceId
         ? `<span class="meta-sep" aria-hidden="true">·</span>
-           <button type="button" class="footnote-reader-btn" data-open-reader-source="${dbSourceId}" aria-label="Abrir fonte ${idx} no leitor lateral">Ler no painel</button>`
+           <button type="button" class="footnote-reader-btn" data-open-reader-source="${dbSourceId}" aria-label="${escapeHtml(t(uiLang, 'sources_read_in_panel_aria', { idx }))}">${escapeHtml(t(uiLang, 'sources_read_in_panel'))}</button>`
         : '';
 
       return `
         <li id="${sourceAnchorId}" class="footnote-item" tabindex="-1"${hasDbSourceId ? ` data-db-source-id="${dbSourceId}"` : ''}>
           <div class="footnote-item-header">
-            <a href="${backRefHref}" class="footnote-badge tabular-nums" title="Voltar para a citação [${idx}] no texto">[${idx}]</a>
+            <a href="${backRefHref}" class="footnote-badge tabular-nums" title="${escapeHtml(t(uiLang, 'sources_back_to_cite_badge', { idx }))}">[${idx}]</a>
             <div class="footnote-title-group">
               <div class="serp-cite-line">
                 ${polePill}
@@ -809,15 +807,15 @@ function renderTurnSourcesFootnotes(turnId, sources = [], meta = {}) {
               </div>
               ${titleHtml}
               <div class="footnote-meta">
-                <span class="footnote-stats tabular-nums">${wordCount} palavras extraídas</span>
+                <span class="footnote-stats tabular-nums">${escapeHtml(t(uiLang, 'sources_words_extracted', { count: wordCount }))}</span>
                 <span class="meta-sep" aria-hidden="true">·</span>
-                <a href="${backRefHref}" class="footnote-backlink" title="Voltar para citação no texto">↩ voltar à citação [${idx}]</a>
+                <a href="${backRefHref}" class="footnote-backlink" title="${escapeHtml(t(uiLang, 'sources_back_to_cite_title'))}">${escapeHtml(t(uiLang, 'sources_back_to_cite', { idx }))}</a>
                 ${openReaderBtnHtml}
               </div>
             </div>
           </div>
           <details class="footnote-excerpt-details">
-            <summary class="footnote-excerpt-summary">Ver trecho extraído</summary>
+            <summary class="footnote-excerpt-summary">${escapeHtml(t(uiLang, 'sources_view_excerpt'))}</summary>
             <blockquote class="footnote-excerpt-text" hx-disable${safeSrcUrl !== '#' ? ` cite="${escapeHtml(safeSrcUrl)}"` : ''}>
               ${escapeHtml(previewExcerpt)}${hasMore ? '…' : ''}
             </blockquote>
@@ -827,19 +825,24 @@ function renderTurnSourcesFootnotes(turnId, sources = [], meta = {}) {
     })
     .join('\n');
 
+  const footnotesCountLabel =
+    sources.length === 1
+      ? t(uiLang, 'sources_count_one')
+      : t(uiLang, 'sources_count_many', { count: sources.length });
+
   return `
     ${actionToolbarHtml}
     ${followUpsHtml}
-    <footer class="turn-footnotes" aria-label="Fontes e notas de rodapé da resposta">
+    <footer class="turn-footnotes" aria-label="${escapeHtml(t(uiLang, 'sources_footnotes_aria'))}">
       <div class="footnotes-header">
         <div class="footnotes-heading-wrap">
           <svg class="icon-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
             <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
           </svg>
-          <h4 class="footnotes-title">Fontes verificadas</h4>
+          <h4 class="footnotes-title">${escapeHtml(t(uiLang, 'sources_verified'))}</h4>
         </div>
-        <span class="footnotes-count tabular-nums">${sources.length} ${sources.length === 1 ? 'fonte' : 'fontes'}</span>
+        <span class="footnotes-count tabular-nums">${escapeHtml(footnotesCountLabel)}</span>
       </div>
       <ol class="footnotes-list">
         ${itemsHtml}
@@ -853,6 +856,7 @@ function renderTurnSourcesFootnotes(turnId, sources = [], meta = {}) {
  * cronômetro vivo em tabular-nums e botão de interrupção em alto contraste AA.
  */
 function renderPipelineStatusBadge(status, details = {}) {
+  const uiLang = normalizeUiLang(details.uiLang);
   const phaseIndexMap = {
     pending: 0,
     searching: 0,
@@ -868,14 +872,48 @@ function renderPipelineStatusBadge(status, details = {}) {
   const extracted = Number(details.extractedCount || 0);
   const attempted = Number(details.attemptedCount || 0);
   const durationSec = details.durationMs ? `${(Number(details.durationMs) / 1000).toFixed(1)}s` : '';
+  const modelSuffix = details.model ? ` · ${escapeHtml(details.model)}` : '';
+  const durationSuffix = durationSec ? ` · ${durationSec}` : '';
+
+  const streamingLabel =
+    extracted > 0
+      ? escapeHtml(
+          extracted === 1
+            ? t(uiLang, 'pipeline_streaming_sources_one')
+            : t(uiLang, 'pipeline_streaming_sources_many', { count: extracted })
+        )
+      : escapeHtml(t(uiLang, 'pipeline_streaming_local'));
+
+  const completedBase =
+    extracted > 0
+      ? escapeHtml(
+          extracted === 1
+            ? t(uiLang, 'pipeline_completed_one', {
+                extracted,
+                attempted: attempted > 0 ? `/${attempted}` : ''
+              })
+            : t(uiLang, 'pipeline_completed_many', {
+                extracted,
+                attempted: attempted > 0 ? `/${attempted}` : ''
+              })
+        )
+      : escapeHtml(t(uiLang, 'pipeline_completed_local'));
 
   const labelMap = {
-    pending: 'Preparando pesquisa…',
-    searching: 'Buscando fontes…',
-    extracting: `Extraindo ${attempted > 0 ? attempted : 'as'} páginas…`,
-    streaming: `${extracted > 0 ? `Sintetizando resposta… (${extracted} ${extracted === 1 ? 'fonte' : 'fontes'})` : 'Respondendo via modelo local…'}${details.model ? ` · ${escapeHtml(details.model)}` : ''}`,
-    completed: `${extracted > 0 ? `${extracted}${attempted > 0 ? `/${attempted}` : ''} ${extracted === 1 ? 'fonte verificada' : 'fontes verificadas'}` : 'Conhecimento local (sem fontes web)'}${details.model ? ` · ${escapeHtml(details.model)}` : ''}${durationSec ? ` · ${durationSec}` : ''}`,
-    error: `Falha no processamento: ${escapeHtml(details.errorMessage || 'erro inesperado')}`
+    pending: escapeHtml(t(uiLang, 'pipeline_pending')),
+    searching: escapeHtml(t(uiLang, 'pipeline_searching')),
+    extracting: escapeHtml(
+      attempted > 0
+        ? t(uiLang, 'pipeline_extracting_n', { count: attempted })
+        : t(uiLang, 'pipeline_extracting_any')
+    ),
+    streaming: `${streamingLabel}${modelSuffix}`,
+    completed: `${completedBase}${modelSuffix}${durationSuffix}`,
+    error: escapeHtml(
+      t(uiLang, 'pipeline_error', {
+        message: details.errorMessage || t(uiLang, 'pipeline_unexpected_error')
+      })
+    )
   };
 
   const stateClass =
@@ -888,7 +926,12 @@ function renderPipelineStatusBadge(status, details = {}) {
   const isRunning =
     status === 'pending' || status === 'searching' || status === 'extracting' || status === 'streaming';
 
-  const steps = ['Buscando', 'Extraindo', 'Sintetizando', 'Concluído'];
+  const steps = [
+    t(uiLang, 'pipeline_step_searching'),
+    t(uiLang, 'pipeline_step_extracting'),
+    t(uiLang, 'pipeline_step_synthesizing'),
+    t(uiLang, 'pipeline_step_completed')
+  ];
   const stepperHtml =
     status !== 'error'
       ? `<ol class="pipeline-stepper" aria-hidden="true">${steps
@@ -896,7 +939,7 @@ function renderPipelineStatusBadge(status, details = {}) {
             let cls = 'step-upcoming';
             if (status === 'completed' || idx < currentPhaseIdx) cls = 'step-done';
             else if (idx === currentPhaseIdx) cls = 'step-active';
-            return `<li class="pipeline-step ${cls}"><span class="pipeline-step-dot"></span><span>${label}</span></li>`;
+            return `<li class="pipeline-step ${cls}"><span class="pipeline-step-dot"></span><span>${escapeHtml(label)}</span></li>`;
           })
           .join('')}</ol>`
       : '';
@@ -907,7 +950,7 @@ function renderPipelineStatusBadge(status, details = {}) {
 
   const stopBtnHtml =
     isRunning && details.turnId
-      ? `<button type="button" class="pipeline-stop-btn" data-stop-turn="${escapeHtml(details.turnId)}" title="Interromper geração imediatamente">■ Parar</button>`
+      ? `<button type="button" class="pipeline-stop-btn" data-stop-turn="${escapeHtml(details.turnId)}" title="${escapeHtml(t(uiLang, 'pipeline_stop_title'))}">${escapeHtml(t(uiLang, 'pipeline_stop'))}</button>`
       : '';
 
   const progressPctMap = {
@@ -920,10 +963,10 @@ function renderPipelineStatusBadge(status, details = {}) {
   const progressPct = progressPctMap[status] || 0;
 
   const subHintMap = {
-    pending: 'Inicializando pipeline de busca multipolar…',
-    searching: 'Consultando índices globais (US · CN · DE · JP · KR · RU · BR) e filtrando relevância…',
-    extracting: 'Extraindo texto principal das páginas com Readability (Early-Cutoff ativo)…',
-    streaming: 'Cruzando evidências verificadas e redigindo síntese com citações inline [1]…'
+    pending: t(uiLang, 'pipeline_subhint_pending'),
+    searching: t(uiLang, 'pipeline_subhint_searching'),
+    extracting: t(uiLang, 'pipeline_subhint_extracting'),
+    streaming: t(uiLang, 'pipeline_subhint_streaming')
   };
   const subHintText = isRunning ? (subHintMap[status] || '') : '';
   const subHintHtml = subHintText
@@ -940,7 +983,7 @@ function renderPipelineStatusBadge(status, details = {}) {
   const progressClass = progressClassMap[status] || 'progress-pending';
 
   const progressBarHtml = isRunning
-    ? `<div class="pipeline-progress-track" role="progressbar" aria-label="Progresso da pesquisa e síntese" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progressPct}"><div class="pipeline-progress-fill ${progressClass}"></div></div>`
+    ? `<div class="pipeline-progress-track" role="progressbar" aria-label="${escapeHtml(t(uiLang, 'pipeline_progress_aria'))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progressPct}"><div class="pipeline-progress-fill ${progressClass}"></div></div>`
     : '';
 
   const text = labelMap[status] || labelMap.pending;
@@ -966,6 +1009,7 @@ function renderPipelineStatusBadge(status, details = {}) {
  * (zero `htmx-ext-sse`, zero conexões duplicadas).
  */
 function renderTurnCard(turn, options = {}) {
+  const uiLang = normalizeUiLang(options.uiLang);
   const isLive = Boolean(
     options.isLive ||
       turn.status === 'pending' ||
@@ -977,6 +1021,7 @@ function renderTurnCard(turn, options = {}) {
   const headingTag = options.isPrimaryHeading ? 'h1' : 'h2';
 
   const statusHtml = renderPipelineStatusBadge(turn.status, {
+    uiLang,
     turnId: turn.id,
     searchQuery: turn.search_query,
     attemptedCount: turn.attempted_urls_count,
@@ -989,10 +1034,11 @@ function renderTurnCard(turn, options = {}) {
 
   const answerHtml =
     turn.status === 'error'
-      ? `<div class="turn-error-box" role="alert"><strong>Falha na síntese:</strong> ${escapeHtml(turn.error_message)}</div>`
-      : renderAnswerMarkdownWithFootnotes(turn.answer_markdown, turn.id, sources);
+      ? `<div class="turn-error-box" role="alert"><strong>${escapeHtml(t(uiLang, 'turn_error_prefix'))}</strong> ${escapeHtml(turn.error_message)}</div>`
+      : renderAnswerMarkdownWithFootnotes(turn.answer_markdown, turn.id, sources, { uiLang });
 
   const sourcesHtml = renderTurnSourcesFootnotes(turn.id, sources, {
+    uiLang,
     status: turn.status,
     question: turn.question,
     answerMarkdown: turn.answer_markdown
@@ -1017,20 +1063,20 @@ function renderTurnCard(turn, options = {}) {
 
   const scopeKey = String(turn.search_scope || 'global').trim().toLowerCase();
   const scopeLabelMap = {
-    global: 'Global · 7 polos',
-    external: 'Externo · 6 polos',
-    brazil: 'Brasil'
+    global: t(uiLang, 'scope_global'),
+    external: t(uiLang, 'scope_external'),
+    brazil: t(uiLang, 'scope_brazil')
   };
   const scopeBadgeHtml = `<span class="turn-scope-badge" data-scope="${escapeHtml(scopeKey)}">${escapeHtml(scopeLabelMap[scopeKey] || scopeLabelMap.global)}</span>`;
 
-  const langKey = String(turn.search_lang || 'pt-BR').trim();
-  const langBadgeHtml = `<span class="turn-lang-badge" data-lang="${escapeHtml(langKey)}" title="Idioma selecionado para tradução de headlines e síntese">Headlines &amp; Síntese: ${escapeHtml(langKey.toUpperCase())}</span>`;
+  const langKey = String(turn.search_lang || uiLang || DEFAULT_UI_LANG).trim();
+  const langBadgeHtml = `<span class="turn-lang-badge" data-lang="${escapeHtml(langKey)}" title="${escapeHtml(t(uiLang, 'turn_lang_badge_title'))}">${escapeHtml(t(uiLang, 'turn_lang_badge', { lang: langKey.toUpperCase() }))}</span>`;
 
   const expandedQueryHtml =
     turn.search_query && turn.search_query !== turn.question
       ? `
         <details class="query-details">
-          <summary class="query-details-summary">Ver consulta expandida</summary>
+          <summary class="query-details-summary">${escapeHtml(t(uiLang, 'turn_expanded_query'))}</summary>
           <code class="query-details-code">${escapeHtml(turn.search_query)}</code>
         </details>
       `
@@ -1055,14 +1101,15 @@ function renderTurnCard(turn, options = {}) {
  * Renderiza a lista de conversas na barra lateral, com timestamps relativos,
  * filtro instantâneo via data-search-title e confirmação segura no delete.
  */
-function renderSidebarConversations(conversations = [], activeConversationId = null, isOob = false) {
+function renderSidebarConversations(conversations = [], activeConversationId = null, isOob = false, uiLang = DEFAULT_UI_LANG) {
+  const lang = normalizeUiLang(uiLang);
   const oobAttr = isOob ? ' hx-swap-oob="true"' : '';
 
   if (!conversations || conversations.length === 0) {
     return `
-      <nav id="sidebar-conversations" class="sidebar-nav"${oobAttr} aria-label="Conversas anteriores">
+      <nav id="sidebar-conversations" class="sidebar-nav"${oobAttr} aria-label="${escapeHtml(t(lang, 'sidebar_prev_conversations_aria'))}">
         <div class="sidebar-empty">
-          Nenhuma pesquisa salva ainda. Faça sua primeira pergunta no campo principal.
+          ${escapeHtml(t(lang, 'sidebar_empty'))}
         </div>
       </nav>
     `.trim();
@@ -1074,10 +1121,11 @@ function renderSidebarConversations(conversations = [], activeConversationId = n
       const activeClass = isActive ? ' sidebar-item-active' : '';
       const ariaCurrent = isActive ? ' aria-current="page"' : '';
       const turnCount = Number(conv.turn_count || 1);
-      const relTime = formatRelativeTime(conv.updated_at || conv.created_at);
+      const relTime = formatRelativeTime(conv.updated_at || conv.created_at, lang);
+      const turnUnit = turnCount === 1 ? t(lang, 'sidebar_turn_one') : t(lang, 'sidebar_turn_many');
       const metaParts = [
         relTime || null,
-        `${turnCount} ${turnCount === 1 ? 'turno' : 'turnos'}`
+        `${turnCount} ${turnUnit}`
       ].filter(Boolean);
 
       return `
@@ -1097,11 +1145,11 @@ function renderSidebarConversations(conversations = [], activeConversationId = n
             type="button"
             class="sidebar-delete-btn"
             hx-delete="/conversations/${conv.id}"
-            hx-confirm="Excluir esta pesquisa permanentemente?"
+            hx-confirm="${escapeHtml(t(lang, 'sidebar_delete_confirm'))}"
             hx-target="#sidebar-conversations"
             hx-swap="outerHTML"
-            aria-label="Excluir conversa: ${escapeHtml(conv.title)}"
-            title="Excluir pesquisa"
+            aria-label="${escapeHtml(t(lang, 'sidebar_delete_aria', { title: conv.title }))}"
+            title="${escapeHtml(t(lang, 'sidebar_delete_title'))}"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M3 6h18"></path>
@@ -1115,9 +1163,9 @@ function renderSidebarConversations(conversations = [], activeConversationId = n
     .join('\n');
 
   return `
-    <nav id="sidebar-conversations" class="sidebar-nav"${oobAttr} aria-label="Conversas anteriores">
+    <nav id="sidebar-conversations" class="sidebar-nav"${oobAttr} aria-label="${escapeHtml(t(lang, 'sidebar_prev_conversations_aria'))}">
       ${items}
-      <div id="sidebar-no-matches" class="sidebar-empty" hidden>Nenhuma pesquisa encontrada para o filtro.</div>
+      <div id="sidebar-no-matches" class="sidebar-empty" hidden>${escapeHtml(t(lang, 'sidebar_no_matches'))}</div>
     </nav>
   `.trim();
 }
@@ -1126,7 +1174,8 @@ function renderSidebarConversations(conversations = [], activeConversationId = n
  * Renderiza o banner de contexto ativo (isolado em #composer-context-slot para
  * permitir OOB update em POST /ask sem destruir o foco do composer).
  */
-function renderComposerContextSlot(activeConversation = null, isOob = false) {
+function renderComposerContextSlot(activeConversation = null, isOob = false, uiLang = DEFAULT_UI_LANG) {
+  const lang = normalizeUiLang(uiLang);
   const oobAttr = isOob ? ' hx-swap-oob="true"' : '';
   const hasConv = Boolean(activeConversation?.id);
 
@@ -1139,7 +1188,7 @@ function renderComposerContextSlot(activeConversation = null, isOob = false) {
       <div class="composer-context-bar">
         <span class="context-pill">
           <span class="context-dot" aria-hidden="true"></span>
-          <span>Contexto ativo · <strong>${escapeHtml(activeConversation.title)}</strong></span>
+          <span>${escapeHtml(t(lang, 'context_active'))} · <strong>${escapeHtml(activeConversation.title)}</strong></span>
         </span>
         <a
           href="/"
@@ -1147,7 +1196,7 @@ function renderComposerContextSlot(activeConversation = null, isOob = false) {
           hx-target="#main-stage"
           hx-push-url="/"
           class="context-reset-link"
-        >Nova pesquisa</a>
+        >${escapeHtml(t(lang, 'context_new_research'))}</a>
       </div>
     </div>
   `.trim();
@@ -1159,6 +1208,7 @@ function renderComposerContextSlot(activeConversation = null, isOob = false) {
  * drawer de opções compacto no mobile (390px).
  */
 function renderComposerForm(activeConversation = null, isOob = false, options = {}) {
+  const uiLang = normalizeUiLang(options.uiLang || options.activeLang);
   const oobAttr = isOob ? ' hx-swap-oob="true"' : '';
   const convId = activeConversation?.id ? String(activeConversation.id) : '';
   const isFollowUp = Boolean(convId);
@@ -1182,11 +1232,11 @@ function renderComposerForm(activeConversation = null, isOob = false, options = 
     .join('');
 
   const placeholder = isFollowUp
-    ? 'Faça uma pergunta de acompanhamento (mantém o contexto)…'
-    : 'Pergunte qualquer tema técnico, científico ou geopolítico…';
+    ? t(uiLang, 'composer_placeholder_followup')
+    : t(uiLang, 'composer_placeholder_new');
 
   const activeScope = options.activeScope || 'global';
-  const activeLang = options.activeLang || 'pt-BR';
+  const activeLang = options.activeLang || uiLang;
   const activeFocus = options.activeFocus || 'web';
 
   const langOptionsHtml = SUPPORTED_SEARCH_LANGUAGES.map(
@@ -1195,7 +1245,7 @@ function renderComposerForm(activeConversation = null, isOob = false, options = 
 
   return `
     <div id="composer-region" class="composer-region"${oobAttr}>
-      ${renderComposerContextSlot(activeConversation, false)}
+      ${renderComposerContextSlot(activeConversation, false, uiLang)}
       <div id="composer-error-slot" class="composer-error-slot" role="alert" aria-live="assertive" hidden></div>
       <form
         id="ask-form"
@@ -1219,7 +1269,7 @@ function renderComposerForm(activeConversation = null, isOob = false, options = 
           </span>
 
           <div class="growable-textarea composer-input-wrap" data-replicated-value="">
-            <label for="question-input" class="sr-only">Pesquisar no DeepEvil</label>
+            <label for="question-input" class="sr-only">${escapeHtml(t(uiLang, 'composer_label'))}</label>
             <textarea
               id="question-input"
               name="question"
@@ -1237,7 +1287,7 @@ function renderComposerForm(activeConversation = null, isOob = false, options = 
             class="mobile-options-btn"
             aria-expanded="false"
             aria-controls="composer-control-deck"
-            title="Abrir opções de escopo, idioma, foco e modelo"
+            title="${escapeHtml(t(uiLang, 'composer_options_title'))}"
           >
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <line x1="4" y1="21" x2="4" y2="14"></line>
@@ -1250,11 +1300,11 @@ function renderComposerForm(activeConversation = null, isOob = false, options = 
               <line x1="9" y1="8" x2="15" y2="8"></line>
               <line x1="17" y1="16" x2="23" y2="16"></line>
             </svg>
-            <span>Opções</span>
+            <span>${escapeHtml(t(uiLang, 'composer_options_btn'))}</span>
           </button>
 
-          <button type="submit" id="ask-submit-btn" class="composer-submit-btn" title="Executar pesquisa">
-            <span id="ask-submit-label">${isFollowUp ? 'Follow-up' : 'Pesquisar'}</span>
+          <button type="submit" id="ask-submit-btn" class="composer-submit-btn" title="${escapeHtml(t(uiLang, 'composer_submit_title'))}">
+            <span id="ask-submit-label">${escapeHtml(isFollowUp ? t(uiLang, 'composer_submit_followup') : t(uiLang, 'composer_submit_search'))}</span>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <line x1="5" y1="12" x2="19" y2="12"></line>
               <polyline points="12 5 19 12 12 19"></polyline>
@@ -1266,22 +1316,22 @@ function renderComposerForm(activeConversation = null, isOob = false, options = 
         <div id="composer-control-deck" class="composer-control-deck">
           <div class="composer-tactical-group">
             <!-- 1. Escopo Geográfico -->
-            <div class="scope-selector-wrap tactical-control-pill pill-scope" title="Escopo Geográfico: Global · 7 Polos (US·CN·DE·JP·KR·RU·BR), Externo · 6 polos ou Brasil">
+            <div class="scope-selector-wrap tactical-control-pill pill-scope" title="${escapeHtml(t(uiLang, 'composer_scope_title'))}">
               <svg class="tactical-pill-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="10"></circle>
                 <line x1="2" y1="12" x2="22" y2="12"></line>
                 <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
               </svg>
-              <label for="scope-select" class="tactical-pill-kicker">Escopo</label>
+              <label for="scope-select" class="tactical-pill-kicker">${escapeHtml(t(uiLang, 'composer_scope_kicker'))}</label>
               <select id="scope-select" name="searchScope" class="tactical-select">
-                <option value="global"${activeScope === 'global' ? ' selected' : ''}>Global · 7 polos</option>
-                <option value="external"${activeScope === 'external' ? ' selected' : ''}>Externo · 6 polos</option>
-                <option value="brazil"${activeScope === 'brazil' ? ' selected' : ''}>Brasil</option>
+                <option value="global"${activeScope === 'global' ? ' selected' : ''}>${escapeHtml(t(uiLang, 'scope_global'))}</option>
+                <option value="external"${activeScope === 'external' ? ' selected' : ''}>${escapeHtml(t(uiLang, 'scope_external'))}</option>
+                <option value="brazil"${activeScope === 'brazil' ? ' selected' : ''}>${escapeHtml(t(uiLang, 'scope_brazil'))}</option>
               </select>
             </div>
 
             <!-- 2. Seletor de Idioma -->
-            <div class="lang-selector-wrap tactical-control-pill pill-lang" title="Idioma das headlines e síntese da resposta">
+            <div class="lang-selector-wrap tactical-control-pill pill-lang" title="${escapeHtml(t(uiLang, 'composer_lang_title'))}">
               <svg class="tactical-pill-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="m5 8 6 6"></path>
                 <path d="m4 14 6-6 2-3"></path>
@@ -1290,32 +1340,32 @@ function renderComposerForm(activeConversation = null, isOob = false, options = 
                 <path d="m22 22-5-10-5 10"></path>
                 <path d="M14 18h6"></path>
               </svg>
-              <label for="lang-select" class="tactical-pill-kicker">Idioma</label>
+              <label for="lang-select" class="tactical-pill-kicker">${escapeHtml(t(uiLang, 'composer_lang_kicker'))}</label>
               <select id="lang-select" name="searchLang" class="tactical-select">
                 ${langOptionsHtml}
               </select>
             </div>
 
             <!-- 3. Modo de Foco -->
-            <div class="focus-selector-wrap tactical-control-pill pill-focus" title="Modo de foco técnico da pesquisa">
+            <div class="focus-selector-wrap tactical-control-pill pill-focus" title="${escapeHtml(t(uiLang, 'composer_focus_title'))}">
               <svg class="tactical-pill-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="10"></circle>
                 <circle cx="12" cy="12" r="6"></circle>
                 <circle cx="12" cy="12" r="2"></circle>
               </svg>
-              <label for="focus-select" class="tactical-pill-kicker">Foco</label>
+              <label for="focus-select" class="tactical-pill-kicker">${escapeHtml(t(uiLang, 'composer_focus_kicker'))}</label>
               <select id="focus-select" name="focusMode" class="tactical-select">
-                <option value="web"${activeFocus === 'web' ? ' selected' : ''}>Web Global</option>
-                <option value="secops"${activeFocus === 'secops' ? ' selected' : ''}>SecOps / CVE</option>
-                <option value="code"${activeFocus === 'code' ? ' selected' : ''}>Code / Docs</option>
-                <option value="academic"${activeFocus === 'academic' ? ' selected' : ''}>Academic</option>
-                <option value="hybrid"${activeFocus === 'hybrid' ? ' selected' : ''}>Híbrido (Local + Web)</option>
+                <option value="web"${activeFocus === 'web' ? ' selected' : ''}>${escapeHtml(t(uiLang, 'focus_web'))}</option>
+                <option value="secops"${activeFocus === 'secops' ? ' selected' : ''}>${escapeHtml(t(uiLang, 'focus_secops'))}</option>
+                <option value="code"${activeFocus === 'code' ? ' selected' : ''}>${escapeHtml(t(uiLang, 'focus_code'))}</option>
+                <option value="academic"${activeFocus === 'academic' ? ' selected' : ''}>${escapeHtml(t(uiLang, 'focus_academic'))}</option>
+                <option value="hybrid"${activeFocus === 'hybrid' ? ' selected' : ''}>${escapeHtml(t(uiLang, 'focus_hybrid'))}</option>
               </select>
             </div>
           </div>
 
           <div class="composer-meta-group">
-            <!-- 4. Combobox Pesquisável para Modelos Ollama (com <select id="model-select"> sincronizado) -->
+            <!-- 4. Combobox Pesquisável para Modelos Locais (com <select id="model-select"> sincronizado) -->
             <div class="model-selector-wrap tactical-control-pill pill-model" id="model-combobox-wrap">
               <svg class="tactical-pill-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <rect x="4" y="4" width="16" height="16" rx="2"></rect>
@@ -1329,7 +1379,7 @@ function renderComposerForm(activeConversation = null, isOob = false, options = 
                 <path d="M9 2v2"></path>
                 <path d="M9 20v2"></path>
               </svg>
-              <label for="model-combobox-input" class="tactical-pill-kicker">Modelo</label>
+              <label for="model-combobox-input" class="tactical-pill-kicker">${escapeHtml(t(uiLang, 'composer_model_kicker'))}</label>
               <select id="model-select" name="model" class="sr-only-select" aria-hidden="true" tabindex="-1" data-active-model="${escapeHtml(selectedModelName)}">
                 ${modelOptionsHtml}
               </select>
@@ -1344,16 +1394,16 @@ function renderComposerForm(activeConversation = null, isOob = false, options = 
                   aria-autocomplete="list"
                   aria-expanded="false"
                   aria-controls="model-combobox-listbox"
-                  aria-label="Selecionar ou filtrar modelo Ollama"
+                  aria-label="${escapeHtml(t(uiLang, 'composer_model_aria'))}"
                   value="${escapeHtml(selectedModelName)}"
-                  placeholder="Filtrar modelos…"
+                  placeholder="${escapeHtml(t(uiLang, 'composer_model_placeholder'))}"
                 >
                 <button
                   type="button"
                   id="model-combobox-toggle"
                   class="model-combobox-chevron"
                   tabindex="-1"
-                  aria-label="Abrir lista de modelos"
+                  aria-label="${escapeHtml(t(uiLang, 'composer_model_open_aria'))}"
                 >
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <polyline points="6 9 12 15 18 9"></polyline>
@@ -1369,14 +1419,14 @@ function renderComposerForm(activeConversation = null, isOob = false, options = 
                     id="model-combobox-listbox"
                     class="model-combobox-listbox"
                     role="listbox"
-                    aria-label="Modelos Ollama disponíveis"
+                    aria-label="${escapeHtml(t(uiLang, 'composer_model_list_aria'))}"
                   ></ul>
                 </div>
               </div>
             </div>
 
             <span class="composer-hint" aria-hidden="true">
-              <kbd>/</kbd> buscar · <kbd>Enter</kbd> enviar
+              <kbd>/</kbd> ${escapeHtml(t(uiLang, 'composer_hint_search'))} · <kbd>Enter</kbd> ${escapeHtml(t(uiLang, 'composer_hint_send'))}
             </span>
           </div>
         </div>
@@ -1387,46 +1437,47 @@ function renderComposerForm(activeConversation = null, isOob = false, options = 
 
 /**
  * Renderiza o painel lateral Split-View Source Reader com <iframe sandbox=""> isolado
- * (zero allow-scripts, zero allow-same-origin), mini-compositor "Perguntar sobre esta página"
- * e gatilho "Abrir página interativa" para janela auxiliar Tauri sem IPC.
+ * (zero allow-scripts, zero allow-same-origin), mini-compositor "Ask about this page"
+ * e gatilho "Open interactive page" para janela auxiliar Tauri sem IPC.
  */
-function renderSplitViewReaderPanel() {
+function renderSplitViewReaderPanel(uiLang = DEFAULT_UI_LANG) {
+  const lang = normalizeUiLang(uiLang);
   return `
     <aside
       id="source-reader-panel"
       class="source-reader-panel"
-      aria-label="Leitor de fonte em tela dividida"
+      aria-label="${escapeHtml(t(lang, 'reader_aria'))}"
       hidden
     >
       <header class="reader-panel-header">
         <div class="reader-panel-meta-row">
           <span id="reader-citation-badge" class="reader-citation-badge tabular-nums">[1]</span>
-          <span id="reader-domain" class="reader-domain">fonte</span>
+          <span id="reader-domain" class="reader-domain">${escapeHtml(t(lang, 'reader_default_domain'))}</span>
           <span class="meta-sep" aria-hidden="true">·</span>
-          <span id="reader-word-count" class="reader-word-count tabular-nums">0 palavras</span>
+          <span id="reader-word-count" class="reader-word-count tabular-nums">${escapeHtml(t(lang, 'reader_words', { count: 0 }))}</span>
         </div>
-        <h2 id="reader-title" class="reader-title">Selecione uma fonte verificada</h2>
+        <h2 id="reader-title" class="reader-title">${escapeHtml(t(lang, 'reader_default_title'))}</h2>
         <div class="reader-panel-actions">
           <button
             type="button"
             id="reader-open-external-btn"
             class="de-btn de-btn-secondary reader-external-btn"
             disabled
-            title="Abrir página interativa em janela auxiliar isolada (sem IPC Tauri) ou nova aba segura"
+            title="${escapeHtml(t(lang, 'reader_open_external_title'))}"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
               <polyline points="15 3 21 3 21 9"></polyline>
               <line x1="10" y1="14" x2="21" y2="3"></line>
             </svg>
-            <span>Abrir página interativa</span>
+            <span>${escapeHtml(t(lang, 'reader_open_external'))}</span>
           </button>
           <button
             type="button"
             id="reader-close-btn"
             class="de-icon-close-btn"
-            aria-label="Fechar leitor de fonte"
-            title="Fechar leitor (Esc)"
+            aria-label="${escapeHtml(t(lang, 'reader_close_aria'))}"
+            title="${escapeHtml(t(lang, 'reader_close_title'))}"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -1442,13 +1493,13 @@ function renderSplitViewReaderPanel() {
           id="reader-sandbox-frame"
           class="reader-sandbox-frame"
           sandbox=""
-          title="Conteúdo sanitizado da fonte selecionada"
+          title="${escapeHtml(t(lang, 'reader_frame_title'))}"
         ></iframe>
       </div>
 
       <footer class="reader-panel-footer">
         <form id="reader-ask-form" class="reader-ask-form" novalidate>
-          <label for="reader-ask-input" class="reader-ask-label">Perguntar sobre esta página</label>
+          <label for="reader-ask-input" class="reader-ask-label">${escapeHtml(t(lang, 'reader_ask_label'))}</label>
           <div class="reader-ask-row">
             <input
               type="text"
@@ -1458,10 +1509,10 @@ function renderSplitViewReaderPanel() {
               maxlength="2000"
               required
               autocomplete="off"
-              placeholder="Pergunte algo ancorado exclusivamente nesta fonte…"
+              placeholder="${escapeHtml(t(lang, 'reader_ask_placeholder'))}"
             >
             <button type="submit" id="reader-ask-submit" class="de-btn de-btn-primary reader-ask-submit-btn">
-              <span>Perguntar</span>
+              <span>${escapeHtml(t(lang, 'reader_ask_submit'))}</span>
             </button>
           </div>
           <div id="reader-ask-feedback" class="reader-ask-feedback" role="status" aria-live="polite" hidden></div>
@@ -1474,7 +1525,8 @@ function renderSplitViewReaderPanel() {
 /**
  * Renderiza o First-Run Hardware Onboarding Wizard (STORY-04 AC-1).
  */
-function renderOnboardingModal() {
+function renderOnboardingModal(uiLang = DEFAULT_UI_LANG) {
+  const lang = normalizeUiLang(uiLang);
   return `
     <div
       id="onboarding-modal"
@@ -1492,9 +1544,9 @@ function renderOnboardingModal() {
               ${renderDeepEvilDIcon(24, 'onboarding-d-clip')}
             </span>
             <div>
-              <h2 id="onboarding-modal-title" class="de-modal-title">Assistente de Hardware &amp; Modelo Local</h2>
+              <h2 id="onboarding-modal-title" class="de-modal-title">${escapeHtml(t(lang, 'onboarding_title'))}</h2>
               <p id="onboarding-modal-desc" class="de-modal-subtitle">
-                Detectamos os recursos desta máquina para recomendar o tier soberano <code class="de-code-inline">eriktonon/*</code> ideal sem configurar arquivos manualmente.
+                ${escapeHtml(t(lang, 'onboarding_desc_pre'))} <code class="de-code-inline">eriktonon/*</code> ${escapeHtml(t(lang, 'onboarding_desc_post'))}
               </p>
             </div>
           </div>
@@ -1502,8 +1554,8 @@ function renderOnboardingModal() {
             type="button"
             id="onboarding-close-btn"
             class="de-icon-close-btn"
-            aria-label="Fechar assistente de hardware"
-            title="Fechar (Esc)"
+            aria-label="${escapeHtml(t(lang, 'onboarding_close_aria'))}"
+            title="${escapeHtml(t(lang, 'onboarding_close_title'))}"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -1513,47 +1565,47 @@ function renderOnboardingModal() {
         </header>
 
         <div class="de-modal-body">
-          <section class="hw-telemetry-grid" aria-label="Resumo de hardware detectado">
+          <section class="hw-telemetry-grid" aria-label="${escapeHtml(t(lang, 'onboarding_hw_aria'))}">
             <div class="hw-spec-cell">
-              <span class="hw-spec-kicker">Processador</span>
-              <span id="onboarding-hw-cpu" class="hw-spec-value">Analisando…</span>
+              <span class="hw-spec-kicker">${escapeHtml(t(lang, 'onboarding_cpu'))}</span>
+              <span id="onboarding-hw-cpu" class="hw-spec-value">${escapeHtml(t(lang, 'onboarding_analyzing'))}</span>
             </div>
             <div class="hw-spec-cell">
-              <span class="hw-spec-kicker">Memória RAM</span>
+              <span class="hw-spec-kicker">${escapeHtml(t(lang, 'onboarding_ram'))}</span>
               <span id="onboarding-hw-ram" class="hw-spec-value tabular-nums">—</span>
             </div>
             <div class="hw-spec-cell">
-              <span class="hw-spec-kicker">GPU &amp; VRAM</span>
+              <span class="hw-spec-kicker">${escapeHtml(t(lang, 'onboarding_gpu'))}</span>
               <span id="onboarding-hw-gpu" class="hw-spec-value tabular-nums">—</span>
             </div>
             <div class="hw-spec-cell">
-              <span class="hw-spec-kicker">Backend</span>
+              <span class="hw-spec-kicker">${escapeHtml(t(lang, 'onboarding_backend'))}</span>
               <span id="onboarding-hw-backend" class="hw-spec-value">auto</span>
             </div>
           </section>
 
-          <section class="onboarding-tiers-section" aria-label="Tiers soberanos eriktonon">
+          <section class="onboarding-tiers-section" aria-label="${escapeHtml(t(lang, 'onboarding_tiers_aria'))}">
             <div class="de-section-head">
-              <h3 class="de-section-title">Escolha o modelo soberano para iniciar</h3>
+              <h3 class="de-section-title">${escapeHtml(t(lang, 'onboarding_choose_title'))}</h3>
               <label class="de-checkbox-inline" for="onboarding-ollama-reuse">
                 <input type="checkbox" id="onboarding-ollama-reuse" checked>
-                <span>Reusar blobs verificados do Ollama (0-Copy)</span>
+                <span>${escapeHtml(t(lang, 'onboarding_ollama_reuse'))}</span>
               </label>
             </div>
-            <div id="onboarding-tier-list" class="onboarding-tier-list" role="radiogroup" aria-label="Modelos recomendados por hardware"></div>
+            <div id="onboarding-tier-list" class="onboarding-tier-list" role="radiogroup" aria-label="${escapeHtml(t(lang, 'onboarding_radiogroup_aria'))}"></div>
           </section>
 
-          <section id="onboarding-progress-panel" class="download-progress-card" aria-label="Progresso de instalação do modelo" hidden>
+          <section id="onboarding-progress-panel" class="download-progress-card" aria-label="${escapeHtml(t(lang, 'onboarding_progress_aria'))}" hidden>
             <div class="download-progress-top">
-              <span id="onboarding-progress-stage" class="download-progress-stage">Preparando download…</span>
+              <span id="onboarding-progress-stage" class="download-progress-stage">${escapeHtml(t(lang, 'onboarding_progress_preparing'))}</span>
               <span id="onboarding-progress-pct" class="download-progress-pct tabular-nums">0%</span>
             </div>
-            <progress id="onboarding-progress-bar" class="de-progress-bar" max="100" value="0" aria-label="Progresso do download do modelo"></progress>
+            <progress id="onboarding-progress-bar" class="de-progress-bar" max="100" value="0" aria-label="${escapeHtml(t(lang, 'onboarding_progress_bar_aria'))}"></progress>
             <div class="download-progress-bottom">
               <span id="onboarding-progress-metrics" class="download-progress-metrics tabular-nums">0 MB / 0 MB</span>
               <div class="download-progress-actions">
-                <button type="button" id="onboarding-pause-btn" class="de-btn de-btn-secondary de-btn-sm">Pausar</button>
-                <button type="button" id="onboarding-cancel-btn" class="de-btn de-btn-danger de-btn-sm">Cancelar</button>
+                <button type="button" id="onboarding-pause-btn" class="de-btn de-btn-secondary de-btn-sm">${escapeHtml(t(lang, 'onboarding_pause'))}</button>
+                <button type="button" id="onboarding-cancel-btn" class="de-btn de-btn-danger de-btn-sm">${escapeHtml(t(lang, 'onboarding_cancel'))}</button>
               </div>
             </div>
           </section>
@@ -1562,9 +1614,9 @@ function renderOnboardingModal() {
         </div>
 
         <footer class="de-modal-footer">
-          <button type="button" id="onboarding-skip-btn" class="de-btn de-btn-ghost">Configurar depois</button>
+          <button type="button" id="onboarding-skip-btn" class="de-btn de-btn-ghost">${escapeHtml(t(lang, 'onboarding_skip'))}</button>
           <button type="button" id="onboarding-install-btn" class="de-btn de-btn-primary">
-            <span>Instalar e ativar modelo</span>
+            <span>${escapeHtml(t(lang, 'onboarding_install_cta'))}</span>
           </button>
         </footer>
       </div>
@@ -1575,7 +1627,8 @@ function renderOnboardingModal() {
 /**
  * Renderiza o Seletor de 5 Tiers eriktonon/* & Model Manager UI (STORY-04 AC-2).
  */
-function renderModelManagerModal() {
+function renderModelManagerModal(uiLang = DEFAULT_UI_LANG) {
+  const lang = normalizeUiLang(uiLang);
   return `
     <div
       id="model-manager-modal"
@@ -1590,9 +1643,9 @@ function renderModelManagerModal() {
         <header class="de-modal-header">
           <div class="de-modal-title-group">
             <div>
-              <h2 id="model-manager-title" class="de-modal-title">Gerenciador de Modelos <code class="de-code-inline">eriktonon/*</code></h2>
+              <h2 id="model-manager-title" class="de-modal-title">${escapeHtml(t(lang, 'mm_title_pre'))} <code class="de-code-inline">eriktonon/*</code></h2>
               <p id="model-manager-desc" class="de-modal-subtitle">
-                Alterne entre os 5 tiers de hardware sem reiniciar o app nem editar arquivos de ambiente.
+                ${escapeHtml(t(lang, 'mm_subtitle'))}
               </p>
             </div>
           </div>
@@ -1600,8 +1653,8 @@ function renderModelManagerModal() {
             type="button"
             id="model-manager-close-btn"
             class="de-icon-close-btn"
-            aria-label="Fechar gerenciador de modelos"
-            title="Fechar (Esc)"
+            aria-label="${escapeHtml(t(lang, 'mm_close_aria'))}"
+            title="${escapeHtml(t(lang, 'onboarding_close_title'))}"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -1611,35 +1664,35 @@ function renderModelManagerModal() {
         </header>
 
         <div class="de-modal-body">
-          <section class="mm-runtime-strip" aria-label="Estado atual do motor LLM">
+          <section class="mm-runtime-strip" aria-label="${escapeHtml(t(lang, 'mm_runtime_aria'))}">
             <div class="mm-runtime-info">
-              <span id="mm-runtime-state-badge" class="de-pill de-pill-neutral">Verificando runtime…</span>
-              <span id="mm-runtime-hardware-meta" class="mm-runtime-meta tabular-nums">Backend local</span>
+              <span id="mm-runtime-state-badge" class="de-pill de-pill-neutral">${escapeHtml(t(lang, 'mm_runtime_checking'))}</span>
+              <span id="mm-runtime-hardware-meta" class="mm-runtime-meta tabular-nums">${escapeHtml(t(lang, 'mm_runtime_local'))}</span>
             </div>
             <div class="mm-runtime-actions">
               <button
                 type="button"
                 id="mm-open-onboarding-btn"
                 class="de-btn de-btn-ghost de-btn-sm"
-              >Diagnóstico de hardware</button>
+              >${escapeHtml(t(lang, 'mm_hw_diag'))}</button>
               <button
                 type="button"
                 id="mm-unload-vram-btn"
                 class="de-btn de-btn-secondary de-btn-sm"
-                title="Encerrar llama-server imediatamente para liberar VRAM/RAM"
-              >Descarregar VRAM</button>
+                title="${escapeHtml(t(lang, 'mm_unload_vram_title'))}"
+              >${escapeHtml(t(lang, 'mm_unload_vram'))}</button>
             </div>
           </section>
 
           <div id="mm-oom-alert" class="de-oom-alert" role="alert" hidden></div>
 
-          <div class="mm-tier-tabs" role="tablist" aria-label="Filtrar modelos por tier de hardware">
-            <button type="button" class="mm-tier-tab is-active" role="tab" aria-selected="true" data-mm-tier-filter="all">Todos (7)</button>
-            <button type="button" class="mm-tier-tab" role="tab" aria-selected="false" data-mm-tier-filter="eco">Eco 2B</button>
-            <button type="button" class="mm-tier-tab" role="tab" aria-selected="false" data-mm-tier-filter="light">Leve 4B</button>
-            <button type="button" class="mm-tier-tab" role="tab" aria-selected="false" data-mm-tier-filter="balanced">Equilibrado 8B/9B</button>
-            <button type="button" class="mm-tier-tab" role="tab" aria-selected="false" data-mm-tier-filter="standard_search">Padrão Search 9B</button>
-            <button type="button" class="mm-tier-tab" role="tab" aria-selected="false" data-mm-tier-filter="deep_research">Deep Research 27B/30B</button>
+          <div class="mm-tier-tabs" role="tablist" aria-label="${escapeHtml(t(lang, 'mm_tabs_aria'))}">
+            <button type="button" class="mm-tier-tab is-active" role="tab" aria-selected="true" data-mm-tier-filter="all">${escapeHtml(t(lang, 'mm_tab_all'))}</button>
+            <button type="button" class="mm-tier-tab" role="tab" aria-selected="false" data-mm-tier-filter="eco">${escapeHtml(t(lang, 'mm_tab_eco'))}</button>
+            <button type="button" class="mm-tier-tab" role="tab" aria-selected="false" data-mm-tier-filter="light">${escapeHtml(t(lang, 'mm_tab_light'))}</button>
+            <button type="button" class="mm-tier-tab" role="tab" aria-selected="false" data-mm-tier-filter="balanced">${escapeHtml(t(lang, 'mm_tab_balanced'))}</button>
+            <button type="button" class="mm-tier-tab" role="tab" aria-selected="false" data-mm-tier-filter="standard_search">${escapeHtml(t(lang, 'mm_tab_standard'))}</button>
+            <button type="button" class="mm-tier-tab" role="tab" aria-selected="false" data-mm-tier-filter="deep_research">${escapeHtml(t(lang, 'mm_tab_deep'))}</button>
           </div>
 
           <div id="mm-model-list" class="mm-model-list" aria-live="polite"></div>
@@ -1653,9 +1706,10 @@ function renderModelManagerModal() {
 /**
  * Renderiza a Settings UI com persistência segura (0600) e degradação Web/Headless (STORY-04 AC-4).
  */
-function renderSettingsModal() {
+function renderSettingsModal(uiLang = DEFAULT_UI_LANG) {
+  const lang = normalizeUiLang(uiLang);
   const langOptionsHtml = SUPPORTED_SEARCH_LANGUAGES.map(
-    (item) => `<option value="${escapeHtml(item.code)}">${escapeHtml(item.label)}</option>`
+    (item) => `<option value="${escapeHtml(item.code)}"${item.code === lang ? ' selected' : ''}>${escapeHtml(item.label)}</option>`
   ).join('');
 
   return `
@@ -1672,9 +1726,9 @@ function renderSettingsModal() {
         <header class="de-modal-header">
           <div class="de-modal-title-group">
             <div>
-              <h2 id="settings-modal-title" class="de-modal-title">Configurações</h2>
+              <h2 id="settings-modal-title" class="de-modal-title">${escapeHtml(t(lang, 'settings_title'))}</h2>
               <p id="settings-modal-desc" class="de-modal-subtitle">
-                Preferências persistidas atomicamente em <code class="de-code-inline">config.json</code> (permissão <code class="de-code-inline">0600</code>).
+                ${escapeHtml(t(lang, 'settings_desc_pre'))} <code class="de-code-inline">config.json</code> ${escapeHtml(t(lang, 'settings_desc_mid'))} <code class="de-code-inline">0600</code>${escapeHtml(t(lang, 'settings_desc_post'))}
               </p>
             </div>
           </div>
@@ -1682,8 +1736,8 @@ function renderSettingsModal() {
             type="button"
             id="settings-close-btn"
             class="de-icon-close-btn"
-            aria-label="Fechar configurações"
-            title="Fechar (Esc)"
+            aria-label="${escapeHtml(t(lang, 'settings_close_aria'))}"
+            title="${escapeHtml(t(lang, 'onboarding_close_title'))}"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -1694,72 +1748,72 @@ function renderSettingsModal() {
 
         <form id="settings-form" class="de-modal-body settings-form" novalidate>
           <fieldset class="settings-fieldset">
-            <legend class="settings-legend">Pesquisa &amp; Interface</legend>
+            <legend class="settings-legend">${escapeHtml(t(lang, 'settings_group_ui'))}</legend>
 
             <div class="settings-grid-2">
               <div class="settings-field">
-                <label for="setting-ui-language" class="settings-label">Idioma padrão</label>
+                <label for="setting-ui-language" class="settings-label">${escapeHtml(t(lang, 'settings_lang'))}</label>
                 <select id="setting-ui-language" name="ui.language" class="settings-select">
                   ${langOptionsHtml}
                 </select>
               </div>
 
               <div class="settings-field">
-                <label for="setting-ui-defaultFocus" class="settings-label">Foco padrão</label>
+                <label for="setting-ui-defaultFocus" class="settings-label">${escapeHtml(t(lang, 'settings_focus'))}</label>
                 <select id="setting-ui-defaultFocus" name="ui.defaultFocus" class="settings-select">
-                  <option value="web">Web Global</option>
-                  <option value="secops">SecOps / CVE</option>
-                  <option value="code">Code / Docs</option>
-                  <option value="academic">Academic</option>
-                  <option value="hybrid">Híbrido (Local + Web)</option>
+                  <option value="web">${escapeHtml(t(lang, 'focus_web'))}</option>
+                  <option value="secops">${escapeHtml(t(lang, 'focus_secops'))}</option>
+                  <option value="code">${escapeHtml(t(lang, 'focus_code'))}</option>
+                  <option value="academic">${escapeHtml(t(lang, 'focus_academic'))}</option>
+                  <option value="hybrid">${escapeHtml(t(lang, 'focus_hybrid'))}</option>
                 </select>
               </div>
 
               <div class="settings-field">
-                <label for="setting-ui-defaultScope" class="settings-label">Escopo geográfico</label>
+                <label for="setting-ui-defaultScope" class="settings-label">${escapeHtml(t(lang, 'settings_scope'))}</label>
                 <select id="setting-ui-defaultScope" name="ui.defaultScope" class="settings-select">
-                  <option value="global">Global · 7 polos</option>
-                  <option value="external">Externo · 6 polos</option>
-                  <option value="brazil">Brasil</option>
+                  <option value="global">${escapeHtml(t(lang, 'scope_global'))}</option>
+                  <option value="external">${escapeHtml(t(lang, 'scope_external'))}</option>
+                  <option value="brazil">${escapeHtml(t(lang, 'scope_brazil'))}</option>
                 </select>
               </div>
 
               <div class="settings-field">
-                <label for="setting-llm-idleUnloadSecs" class="settings-label">Auto-descarregar VRAM (ociosidade)</label>
+                <label for="setting-llm-idleUnloadSecs" class="settings-label">${escapeHtml(t(lang, 'settings_idle_unload'))}</label>
                 <select id="setting-llm-idleUnloadSecs" name="llm.idleUnloadSecs" class="settings-select tabular-nums">
-                  <option value="0">Desativado</option>
-                  <option value="120">2 minutos (120s)</option>
-                  <option value="300">5 minutos (300s · padrão)</option>
-                  <option value="600">10 minutos (600s)</option>
-                  <option value="1800">30 minutos (1800s)</option>
+                  <option value="0">${escapeHtml(t(lang, 'settings_idle_off'))}</option>
+                  <option value="120">${escapeHtml(t(lang, 'settings_idle_2m'))}</option>
+                  <option value="300">${escapeHtml(t(lang, 'settings_idle_5m'))}</option>
+                  <option value="600">${escapeHtml(t(lang, 'settings_idle_10m'))}</option>
+                  <option value="1800">${escapeHtml(t(lang, 'settings_idle_30m'))}</option>
                 </select>
               </div>
             </div>
 
             <label class="settings-toggle-row" for="setting-ui-minimizeToTray">
               <span class="settings-toggle-copy">
-                <span class="settings-toggle-title">Minimizar para a bandeja do sistema</span>
-                <span class="settings-toggle-desc">Mantém o servidor local pronto em segundo plano ao fechar a janela principal no Desktop.</span>
+                <span class="settings-toggle-title">${escapeHtml(t(lang, 'settings_tray_title'))}</span>
+                <span class="settings-toggle-desc">${escapeHtml(t(lang, 'settings_tray_desc'))}</span>
               </span>
               <input type="checkbox" id="setting-ui-minimizeToTray" name="ui.minimizeToTray" class="settings-checkbox">
             </label>
           </fieldset>
 
           <fieldset class="settings-fieldset">
-            <legend class="settings-legend">Extração Web &amp; Memória Local</legend>
+            <legend class="settings-legend">${escapeHtml(t(lang, 'settings_group_ext'))}</legend>
 
             <label class="settings-toggle-row" for="setting-extraction-lightpandaEnabled">
               <span class="settings-toggle-copy">
-                <span class="settings-toggle-title">Extrator SPA sob demanda (Lightpanda)</span>
-                <span class="settings-toggle-desc">Acionado somente quando páginas dinâmicas JS retornam conteúdo insuficiente na extração Readability.</span>
+                <span class="settings-toggle-title">${escapeHtml(t(lang, 'settings_lp_title'))}</span>
+                <span class="settings-toggle-desc">${escapeHtml(t(lang, 'settings_lp_desc'))}</span>
               </span>
               <input type="checkbox" id="setting-extraction-lightpandaEnabled" name="extraction.lightpandaEnabled" class="settings-checkbox">
             </label>
 
             <label class="settings-toggle-row" for="setting-memory-qdrantEnabled">
               <span class="settings-toggle-copy">
-                <span class="settings-toggle-title">Índice semântico Qdrant (opt-in)</span>
-                <span class="settings-toggle-desc">A memória local offline SQLite FTS5 funciona sempre por padrão; ative o Qdrant apenas se possuir servidor dedicado.</span>
+                <span class="settings-toggle-title">${escapeHtml(t(lang, 'settings_qdrant_title'))}</span>
+                <span class="settings-toggle-desc">${escapeHtml(t(lang, 'settings_qdrant_desc'))}</span>
               </span>
               <input type="checkbox" id="setting-memory-qdrantEnabled" name="memory.qdrantEnabled" class="settings-checkbox">
             </label>
@@ -1767,44 +1821,44 @@ function renderSettingsModal() {
 
           <fieldset id="settings-desktop-only-group" class="settings-fieldset settings-fieldset-desktop">
             <legend class="settings-legend">
-              <span>Hardware &amp; Armazenamento (Somente Desktop)</span>
-              <span id="settings-desktop-mode-badge" class="de-pill de-pill-neutral">Modo Web</span>
+              <span>${escapeHtml(t(lang, 'settings_group_hw'))}</span>
+              <span id="settings-desktop-mode-badge" class="de-pill de-pill-neutral">${escapeHtml(t(lang, 'settings_mode_web'))}</span>
             </legend>
             <p id="settings-desktop-note" class="settings-desktop-note">
-              Alterações de backend GPU, camadas VRAM e diretório de modelos são aplicadas exclusivamente via canal IPC local do DeepEvil Desktop.
+              ${escapeHtml(t(lang, 'settings_desktop_note'))}
             </p>
             <div class="settings-grid-2">
               <div class="settings-field">
-                <label for="setting-llm-backend" class="settings-label">Backend LLM</label>
+                <label for="setting-llm-backend" class="settings-label">${escapeHtml(t(lang, 'settings_llm_backend'))}</label>
                 <select id="setting-llm-backend" name="llm.backend" class="settings-select" disabled>
-                  <option value="auto">Automático</option>
-                  <option value="cuda">CUDA (NVIDIA)</option>
-                  <option value="vulkan">Vulkan</option>
-                  <option value="metal">Metal (Apple Silicon)</option>
-                  <option value="cpu">CPU Only</option>
+                  <option value="auto">${escapeHtml(t(lang, 'settings_backend_auto'))}</option>
+                  <option value="cuda">${escapeHtml(t(lang, 'settings_backend_cuda'))}</option>
+                  <option value="vulkan">${escapeHtml(t(lang, 'settings_backend_vulkan'))}</option>
+                  <option value="metal">${escapeHtml(t(lang, 'settings_backend_metal'))}</option>
+                  <option value="cpu">${escapeHtml(t(lang, 'settings_backend_cpu'))}</option>
                 </select>
               </div>
               <div class="settings-field">
-                <label for="setting-llm-gpuLayers" class="settings-label">Camadas GPU (-ngl)</label>
-                <input type="text" id="setting-llm-gpuLayers" name="llm.gpuLayers" class="settings-input tabular-nums" value="auto" placeholder="auto ou número" disabled>
+                <label for="setting-llm-gpuLayers" class="settings-label">${escapeHtml(t(lang, 'settings_gpu_layers'))}</label>
+                <input type="text" id="setting-llm-gpuLayers" name="llm.gpuLayers" class="settings-input tabular-nums" value="auto" placeholder="${escapeHtml(t(lang, 'settings_gpu_layers_ph'))}" disabled>
               </div>
             </div>
             <div class="settings-field">
-              <label for="setting-storage-modelsDir" class="settings-label">Pasta de modelos (.gguf)</label>
-              <input type="text" id="setting-storage-modelsDir" name="storage.modelsDir" class="settings-input" placeholder="Padrão XDG (~/.local/share/deepevil/models)" disabled>
+              <label for="setting-storage-modelsDir" class="settings-label">${escapeHtml(t(lang, 'settings_models_dir'))}</label>
+              <input type="text" id="setting-storage-modelsDir" name="storage.modelsDir" class="settings-input" placeholder="${escapeHtml(t(lang, 'settings_models_dir_ph'))}" disabled>
             </div>
           </fieldset>
 
-          <section class="settings-secrets-box" aria-label="Status de chaves externas configuradas">
-            <span class="settings-secrets-title">Chaves externas (mascaradas — nunca expostas na interface)</span>
-            <div id="settings-secrets-summary" class="settings-secrets-summary">Carregando status…</div>
+          <section class="settings-secrets-box" aria-label="${escapeHtml(t(lang, 'settings_secrets_aria'))}">
+            <span class="settings-secrets-title">${escapeHtml(t(lang, 'settings_secrets_title'))}</span>
+            <div id="settings-secrets-summary" class="settings-secrets-summary">${escapeHtml(t(lang, 'settings_secrets_loading'))}</div>
           </section>
 
           <div id="settings-feedback" class="de-inline-feedback" role="status" aria-live="polite" hidden></div>
 
           <footer class="de-modal-footer settings-footer">
-            <button type="button" id="settings-cancel-btn" class="de-btn de-btn-ghost">Cancelar</button>
-            <button type="submit" id="settings-save-btn" class="de-btn de-btn-primary">Salvar configurações</button>
+            <button type="button" id="settings-cancel-btn" class="de-btn de-btn-ghost">${escapeHtml(t(lang, 'settings_cancel'))}</button>
+            <button type="submit" id="settings-save-btn" class="de-btn de-btn-primary">${escapeHtml(t(lang, 'settings_save'))}</button>
           </footer>
         </form>
       </div>
@@ -1818,6 +1872,8 @@ function renderSettingsModal() {
  * - Thread (.stage-thread): header enxuto + cards de turnos + composer ancorado no rodapé.
  */
 function renderMainStage(activeConversation = null, envStatus = {}) {
+  const uiCfg = envStatus.config?.ui || {};
+  const uiLang = normalizeUiLang(envStatus.uiLang || uiCfg.language);
   const turns = Array.isArray(activeConversation?.turns) ? activeConversation.turns : [];
   const hasTurns = turns.length > 0;
   const stageModeClass = hasTurns ? 'stage-thread' : 'stage-empty';
@@ -1828,22 +1884,22 @@ function renderMainStage(activeConversation = null, envStatus = {}) {
         <h1 class="hero-brand-heading">
           ${renderDeepEvilLogo('logo-xl')}
         </h1>
-        <p class="hero-subtitle">Pesquisa multipolar local com síntese verificada e citações rastreáveis.</p>
+        <p class="hero-subtitle">${escapeHtml(t(uiLang, 'hero_subtitle'))}</p>
       </div>
     `
     : '';
 
   const heroSuggestions = !hasTurns
     ? `
-      <div id="hero-suggestions" class="hero-suggestions" aria-label="Sugestões rápidas de pesquisa">
-        <button type="button" class="suggestion-chip" data-suggest="Como funcionam rootkits de kernel Linux via ftrace e como detectá-los?">
-          Linux kernel ftrace &amp; detecção
+      <div id="hero-suggestions" class="hero-suggestions" aria-label="${escapeHtml(t(uiLang, 'hero_suggestions_aria'))}">
+        <button type="button" class="suggestion-chip" data-suggest="${escapeHtml(t(uiLang, 'hero_chip_1_query'))}">
+          ${escapeHtml(t(uiLang, 'hero_chip_1_label'))}
         </button>
-        <button type="button" class="suggestion-chip" data-suggest="Quais as diferenças práticas entre Server-Sent Events (SSE) e WebSockets para streaming de baixa latência?">
-          SSE vs WebSockets em produção
+        <button type="button" class="suggestion-chip" data-suggest="${escapeHtml(t(uiLang, 'hero_chip_2_query'))}">
+          ${escapeHtml(t(uiLang, 'hero_chip_2_label'))}
         </button>
-        <button type="button" class="suggestion-chip" data-suggest="Como o Mozilla Readability identifica o conteúdo principal de um artigo HTML?">
-          Algoritmo Mozilla Readability
+        <button type="button" class="suggestion-chip" data-suggest="${escapeHtml(t(uiLang, 'hero_chip_3_query'))}">
+          ${escapeHtml(t(uiLang, 'hero_chip_3_label'))}
         </button>
       </div>
     `
@@ -1852,14 +1908,20 @@ function renderMainStage(activeConversation = null, envStatus = {}) {
   const turnsHtml = turns
     .map((turn, idx) =>
       renderTurnCard(turn, {
+        uiLang,
         isLive: turn.status === 'pending',
         isPrimaryHeading: idx === 0
       })
     )
     .join('\n');
 
+  const uiLangOptionsHtml = SUPPORTED_UI_LANGUAGES.map(
+    (item) =>
+      `<option value="${escapeHtml(item.code)}"${item.code === uiLang ? ' selected' : ''} title="${escapeHtml(item.label)}">${escapeHtml(item.shortLabel)}</option>`
+  ).join('');
+
   const topBar = `
-    <header class="stage-topbar" aria-label="Navegação superior">
+    <header class="stage-topbar" aria-label="${escapeHtml(t(uiLang, 'topbar_aria'))}">
       <div class="topbar-left">
         <button
           type="button"
@@ -1867,7 +1929,7 @@ function renderMainStage(activeConversation = null, envStatus = {}) {
           class="topbar-icon-btn mobile-only-btn"
           aria-controls="app-sidebar"
           aria-expanded="false"
-          aria-label="Abrir histórico de pesquisas"
+          aria-label="${escapeHtml(t(uiLang, 'sidebar_open_mobile'))}"
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <line x1="3" y1="6" x2="21" y2="6"></line>
@@ -1881,8 +1943,8 @@ function renderMainStage(activeConversation = null, envStatus = {}) {
           class="topbar-icon-btn desktop-expand-btn"
           aria-controls="app-sidebar"
           aria-expanded="true"
-          aria-label="Expandir barra lateral"
-          title="Expandir barra lateral"
+          aria-label="${escapeHtml(t(uiLang, 'sidebar_expand'))}"
+          title="${escapeHtml(t(uiLang, 'sidebar_expand'))}"
         >
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="3" y="3" width="18" height="18" rx="2"></rect>
@@ -1898,7 +1960,7 @@ function renderMainStage(activeConversation = null, envStatus = {}) {
           id="top-bar-llm-badge"
           aria-haspopup="dialog"
           aria-controls="model-manager-modal"
-          title="Abrir gerenciador de modelos soberanos eriktonon/* (5 tiers)"
+          title="${escapeHtml(t(uiLang, 'topbar_model_title'))}"
         >
           <span class="status-dot-inline" aria-hidden="true"></span>
           <span class="topbar-model-name">${escapeHtml(envStatus.model || 'granite4.2:latest')}</span>
@@ -1912,8 +1974,8 @@ function renderMainStage(activeConversation = null, envStatus = {}) {
           class="topbar-action-btn"
           aria-haspopup="dialog"
           aria-controls="onboarding-modal"
-          aria-label="Abrir assistente de hardware e modelos"
-          title="Diagnóstico de hardware e recomendação de tier"
+          aria-label="${escapeHtml(t(uiLang, 'topbar_tiers_aria'))}"
+          title="${escapeHtml(t(uiLang, 'topbar_tiers_title'))}"
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="4" y="4" width="16" height="16" rx="2"></rect>
@@ -1923,16 +1985,27 @@ function renderMainStage(activeConversation = null, envStatus = {}) {
             <path d="M20 9h3"></path><path d="M20 14h3"></path>
             <path d="M1 9h3"></path><path d="M1 14h3"></path>
           </svg>
-          <span class="topbar-action-label">Tiers</span>
+          <span class="topbar-action-label">${escapeHtml(t(uiLang, 'topbar_tiers_label'))}</span>
         </button>
+        <div class="topbar-lang-pill" title="${escapeHtml(t(uiLang, 'topbar_lang_title'))}">
+          <svg class="topbar-lang-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"></circle>
+            <line x1="2" y1="12" x2="22" y2="12"></line>
+            <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+          </svg>
+          <label for="ui-lang-select" class="sr-only">${escapeHtml(t(uiLang, 'topbar_lang_label'))}</label>
+          <select id="ui-lang-select" class="topbar-lang-select" aria-label="${escapeHtml(t(uiLang, 'topbar_lang_label'))}">
+            ${uiLangOptionsHtml}
+          </select>
+        </div>
         <button
           type="button"
           id="open-settings-btn"
           class="topbar-icon-btn"
           aria-haspopup="dialog"
           aria-controls="settings-modal"
-          aria-label="Abrir configurações"
-          title="Configurações do DeepEvil"
+          aria-label="${escapeHtml(t(uiLang, 'topbar_settings_aria'))}"
+          title="${escapeHtml(t(uiLang, 'topbar_settings_title'))}"
         >
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="3"></circle>
@@ -1943,8 +2016,6 @@ function renderMainStage(activeConversation = null, envStatus = {}) {
     </header>
     <div id="runtime-alert-banner" class="runtime-alert-banner" role="alert" hidden></div>
   `;
-
-  const uiCfg = envStatus.config?.ui || {};
 
   return `
     <div id="stage-shell" class="stage-shell ${stageModeClass}">
@@ -1957,10 +2028,11 @@ function renderMainStage(activeConversation = null, envStatus = {}) {
           </div>
         </div>
         ${renderComposerForm(activeConversation, false, {
+          uiLang,
           models: envStatus.models || [],
           activeModel: envStatus.model || '',
           activeScope: uiCfg.defaultScope || 'global',
-          activeLang: uiCfg.language || 'pt-BR',
+          activeLang: uiCfg.language || uiLang,
           activeFocus: uiCfg.defaultFocus || 'web'
         })}
         ${heroSuggestions}
@@ -1973,28 +2045,31 @@ function renderMainStage(activeConversation = null, envStatus = {}) {
  * Renderiza o documento HTML completo da aplicação DeepEvil (Graphite & Obsidian Sovereign Dark, WCAG 2.1 AA/AAA).
  */
 function renderFullPage({ conversations = [], activeConversation = null, envStatus = {} }) {
+  const uiLang = normalizeUiLang(envStatus.uiLang || envStatus.config?.ui?.language);
   const pageTitle = activeConversation?.title
     ? `${activeConversation.title} — DeepEvil`
     : 'DeepEvil';
   const onboardingCompleted = Boolean(envStatus.config?.onboardingCompleted);
   const desktopMode = Boolean(envStatus.desktopMode);
+  const resolvedEnvStatus = { ...envStatus, uiLang };
 
   return `<!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="${escapeHtml(uiLang)}" data-ui-lang="${escapeHtml(uiLang)}">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"selfRequestsOnly":true,"includeIndicatorStyles":false}'>
   <title>${escapeHtml(pageTitle)}</title>
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=deepevil-10">
-  <link rel="shortcut icon" href="/favicon.ico?v=deepevil-10">
-  <link rel="stylesheet" href="/styles.css?v=deepevil-10">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=deepevil-11">
+  <link rel="shortcut icon" href="/favicon.ico?v=deepevil-11">
+  <link rel="stylesheet" href="/styles.css?v=deepevil-11">
   <script src="/vendor/htmx.min.js" defer></script>
-  <script src="/desktop-bridge.js?v=deepevil-10" defer></script>
-  <script src="/app.js?v=deepevil-10" defer></script>
+  <script src="/i18n.js?v=deepevil-11" defer></script>
+  <script src="/desktop-bridge.js?v=deepevil-11" defer></script>
+  <script src="/app.js?v=deepevil-11" defer></script>
 </head>
 <body>
-  <a href="#main-stage" class="skip-link">Pular para o conteúdo principal</a>
+  <a href="#main-stage" class="skip-link">${escapeHtml(t(uiLang, 'skip_to_main'))}</a>
 
   <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
 
@@ -2005,7 +2080,7 @@ function renderFullPage({ conversations = [], activeConversation = null, envStat
     data-desktop-mode="${desktopMode ? 'true' : 'false'}"
   >
     <!-- Barra Lateral: Histórico de Pesquisas -->
-    <aside id="app-sidebar" class="app-sidebar" aria-label="Histórico de pesquisas">
+    <aside id="app-sidebar" class="app-sidebar" aria-label="${escapeHtml(t(uiLang, 'sidebar_aria'))}">
       <div class="sidebar-header">
         <div class="sidebar-brand-row">
           <a
@@ -2027,8 +2102,8 @@ function renderFullPage({ conversations = [], activeConversation = null, envStat
             type="button"
             id="sidebar-collapse-btn"
             class="sidebar-collapse-btn"
-            aria-label="Recolher barra lateral"
-            title="Recolher barra lateral"
+            aria-label="${escapeHtml(t(uiLang, 'sidebar_collapse'))}"
+            title="${escapeHtml(t(uiLang, 'sidebar_collapse'))}"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="15 18 9 12 15 6"></polyline>
@@ -2039,7 +2114,7 @@ function renderFullPage({ conversations = [], activeConversation = null, envStat
             type="button"
             id="mobile-close-drawer-btn"
             class="sidebar-collapse-btn mobile-only-close"
-            aria-label="Fechar histórico de pesquisas"
+            aria-label="${escapeHtml(t(uiLang, 'sidebar_close_mobile'))}"
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -2054,13 +2129,13 @@ function renderFullPage({ conversations = [], activeConversation = null, envStat
           hx-target="#main-stage"
           hx-push-url="/"
           class="new-thread-btn"
-          title="Iniciar uma nova pesquisa"
+          title="${escapeHtml(t(uiLang, 'sidebar_new_research_title'))}"
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <line x1="12" y1="5" x2="12" y2="19"></line>
             <line x1="5" y1="12" x2="19" y2="12"></line>
           </svg>
-          <span>Nova Pesquisa</span>
+          <span>${escapeHtml(t(uiLang, 'sidebar_new_research'))}</span>
         </a>
 
         <div class="sidebar-search-wrap">
@@ -2068,23 +2143,23 @@ function renderFullPage({ conversations = [], activeConversation = null, envStat
             <circle cx="11" cy="11" r="8"></circle>
             <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
           </svg>
-          <label for="sidebar-search-input" class="sr-only">Filtrar histórico de pesquisas</label>
+          <label for="sidebar-search-input" class="sr-only">${escapeHtml(t(uiLang, 'sidebar_filter_label'))}</label>
           <input
             type="search"
             id="sidebar-search-input"
             class="sidebar-search-input"
-            placeholder="Filtrar histórico…"
+            placeholder="${escapeHtml(t(uiLang, 'sidebar_filter_placeholder'))}"
             autocomplete="off"
           >
         </div>
       </div>
 
       <div class="sidebar-section-label">
-        <span>Histórico</span>
+        <span>${escapeHtml(t(uiLang, 'sidebar_history_heading'))}</span>
         <span class="sidebar-count tabular-nums" id="sidebar-total-count">${conversations.length}</span>
       </div>
 
-      ${renderSidebarConversations(conversations, activeConversation?.id, false)}
+      ${renderSidebarConversations(conversations, activeConversation?.id, false, uiLang)}
 
       <div class="sidebar-footer">
         <div class="privacy-badge">
@@ -2096,17 +2171,17 @@ function renderFullPage({ conversations = [], activeConversation = null, envStat
 
     <!-- Palco Principal DeepEvil -->
     <main id="main-stage" class="app-main" tabindex="-1">
-      ${renderMainStage(activeConversation, envStatus)}
+      ${renderMainStage(activeConversation, resolvedEnvStatus)}
     </main>
 
     <!-- Painel Lateral Split-View Source Reader -->
-    ${renderSplitViewReaderPanel()}
+    ${renderSplitViewReaderPanel(uiLang)}
   </div>
 
   <!-- Modais Desktop UX: Hardware Onboarding, Seletor 5 Tiers eriktonon/* e Configurações -->
-  ${renderOnboardingModal()}
-  ${renderModelManagerModal()}
-  ${renderSettingsModal()}
+  ${renderOnboardingModal(uiLang)}
+  ${renderModelManagerModal(uiLang)}
+  ${renderSettingsModal(uiLang)}
 </body>
 </html>`;
 }

@@ -107,6 +107,7 @@ verify_static_prerequisites() {
   require_file "${REPO_ROOT}/catalog/models.json"
   require_file "${REPO_ROOT}/catalog/runtimes.json"
   require_file "${REPO_ROOT}/public/vendor/htmx.min.js"
+  require_file "${REPO_ROOT}/public/i18n.js"
   require_file "${REPO_ROOT}/public/desktop-bridge.js"
   require_file "${REPO_ROOT}/public/favicon.svg"
   require_file "${REPO_ROOT}/src-tauri/icons/32x32.png"
@@ -167,6 +168,7 @@ stage_core_appdir() {
 
   cp -a "${REPO_ROOT}/catalog" "${core_dir}/catalog"
   cp -a "${REPO_ROOT}/src" "${core_dir}/src"
+  install -Dm644 "${REPO_ROOT}/public/i18n.js" "${core_dir}/public/i18n.js"
   install -Dm644 "${REPO_ROOT}/public/app.js" "${core_dir}/public/app.js"
   install -Dm644 "${REPO_ROOT}/public/desktop-bridge.js" "${core_dir}/public/desktop-bridge.js"
   install -Dm644 "${REPO_ROOT}/public/styles.css" "${core_dir}/public/styles.css"

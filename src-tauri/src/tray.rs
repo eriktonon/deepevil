@@ -1,10 +1,71 @@
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::config::normalize_ui_language;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayAction {
     ToggleMainWindow,
     UnloadLlm,
     Quit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrayLabels {
+    pub toggle_window: &'static str,
+    pub unload_llm: &'static str,
+    pub quit: &'static str,
+}
+
+impl TrayLabels {
+    pub fn for_lang(lang: &str) -> Self {
+        match normalize_ui_language(lang).unwrap_or("en") {
+            "pt-BR" => Self {
+                toggle_window: "Mostrar / Ocultar DeepEvil",
+                unload_llm: "Descarregar LLM da VRAM",
+                quit: "Sair",
+            },
+            "es" => Self {
+                toggle_window: "Mostrar / Ocultar DeepEvil",
+                unload_llm: "Liberar LLM de la VRAM",
+                quit: "Salir",
+            },
+            "fr" => Self {
+                toggle_window: "Afficher / Masquer DeepEvil",
+                unload_llm: "Libérer le LLM de la VRAM",
+                quit: "Quitter",
+            },
+            "de" => Self {
+                toggle_window: "DeepEvil anzeigen / ausblenden",
+                unload_llm: "LLM aus VRAM entladen",
+                quit: "Beenden",
+            },
+            "ja" => Self {
+                toggle_window: "DeepEvil を表示 / 非表示",
+                unload_llm: "VRAM から LLM を解放",
+                quit: "終了",
+            },
+            "ko" => Self {
+                toggle_window: "DeepEvil 표시 / 숨기기",
+                unload_llm: "VRAM에서 LLM 해제",
+                quit: "종료",
+            },
+            "zh" => Self {
+                toggle_window: "显示 / 隐藏 DeepEvil",
+                unload_llm: "释放显存中的 LLM",
+                quit: "退出",
+            },
+            "ru" => Self {
+                toggle_window: "Показать / Скрыть DeepEvil",
+                unload_llm: "Выгрузить LLM из VRAM",
+                quit: "Выход",
+            },
+            _ => Self {
+                toggle_window: "Show / Hide DeepEvil",
+                unload_llm: "Unload LLM from VRAM",
+                quit: "Quit",
+            },
+        }
+    }
 }
 
 /// Raw RGBA icon payload passed from Tauri's embedded default window icon into the Linux `ksni` tray.
@@ -27,7 +88,7 @@ mod linux_tray {
     use ksni::{Icon, MenuItem, Tray, TrayMethods};
     use tokio::sync::mpsc::UnboundedSender;
 
-    use super::{TrayAction, TrayIconRgba};
+    use super::{TrayAction, TrayIconRgba, TrayLabels};
 
     const EMBEDDED_ICON_SVG: &[u8] = include_bytes!("../../public/favicon.svg");
     const EMBEDDED_ICON_128_PNG: &[u8] = include_bytes!("../icons/128x128.png");
@@ -150,6 +211,7 @@ mod linux_tray {
     struct DeepEvilTray {
         tx: UnboundedSender<TrayAction>,
         icon_pixmap: Vec<Icon>,
+        labels: TrayLabels,
     }
 
     impl Tray for DeepEvilTray {
@@ -176,7 +238,7 @@ mod linux_tray {
         fn menu(&self) -> Vec<MenuItem<Self>> {
             vec![
                 StandardItem {
-                    label: "Mostrar / Ocultar DeepEvil".to_string(),
+                    label: self.labels.toggle_window.to_string(),
                     activate: Box::new(|this: &mut Self| {
                         let _ = this.tx.send(TrayAction::ToggleMainWindow);
                     }),
@@ -184,7 +246,7 @@ mod linux_tray {
                 }
                 .into(),
                 StandardItem {
-                    label: "Descarregar LLM da VRAM".to_string(),
+                    label: self.labels.unload_llm.to_string(),
                     activate: Box::new(|this: &mut Self| {
                         let _ = this.tx.send(TrayAction::UnloadLlm);
                     }),
@@ -193,7 +255,7 @@ mod linux_tray {
                 .into(),
                 MenuItem::Separator,
                 StandardItem {
-                    label: "Sair".to_string(),
+                    label: self.labels.quit.to_string(),
                     icon_name: "application-exit".to_string(),
                     activate: Box::new(|this: &mut Self| {
                         let _ = this.tx.send(TrayAction::Quit);
@@ -210,6 +272,17 @@ mod linux_tray {
     }
 
     impl TrayHandle {
+        pub async fn set_language(&self, lang: &str) {
+            let next_labels = TrayLabels::for_lang(lang);
+            let _ = tokio::time::timeout(
+                Duration::from_secs(1),
+                self.inner.update(move |tray| {
+                    tray.labels = next_labels;
+                }),
+            )
+            .await;
+        }
+
         pub async fn shutdown(&self) {
             let _ = tokio::time::timeout(Duration::from_secs(1), self.inner.shutdown()).await;
         }
@@ -221,9 +294,14 @@ mod linux_tray {
     pub async fn spawn_tray(
         tx: UnboundedSender<TrayAction>,
         icon: Option<TrayIconRgba>,
+        ui_lang: &str,
     ) -> Option<TrayHandle> {
         let icon_pixmap = icon.as_ref().map(|i| vec![rgba_to_argb_icon(i)]).unwrap_or_default();
-        let tray = DeepEvilTray { tx, icon_pixmap };
+        let tray = DeepEvilTray {
+            tx,
+            icon_pixmap,
+            labels: TrayLabels::for_lang(ui_lang),
+        };
         match tokio::time::timeout(Duration::from_secs(2), tray.spawn()).await {
             Ok(Ok(handle)) => {
                 tracing::info!("Linux ksni StatusNotifierItem tray active");
@@ -257,12 +335,15 @@ mod fallback_tray {
     pub struct TrayHandle;
 
     impl TrayHandle {
+        pub async fn set_language(&self, _lang: &str) {}
+
         pub async fn shutdown(&self) {}
     }
 
     pub async fn spawn_tray(
         _tx: UnboundedSender<TrayAction>,
         _icon: Option<TrayIconRgba>,
+        _ui_lang: &str,
     ) -> Option<TrayHandle> {
         None
     }
@@ -276,13 +357,33 @@ pub use fallback_tray::{ensure_linux_desktop_integration, TrayHandle};
 pub async fn spawn_tray(
     tx: UnboundedSender<TrayAction>,
     icon: Option<TrayIconRgba>,
+    ui_lang: &str,
 ) -> Option<TrayHandle> {
     #[cfg(target_os = "linux")]
     {
-        linux_tray::spawn_tray(tx, icon).await
+        linux_tray::spawn_tray(tx, icon, ui_lang).await
     }
     #[cfg(not(target_os = "linux"))]
     {
-        fallback_tray::spawn_tray(tx, icon).await
+        fallback_tray::spawn_tray(tx, icon, ui_lang).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TrayLabels;
+
+    #[test]
+    fn tray_labels_cover_all_nine_locales() {
+        assert_eq!(TrayLabels::for_lang("en").quit, "Quit");
+        assert_eq!(TrayLabels::for_lang("pt-BR").quit, "Sair");
+        assert_eq!(TrayLabels::for_lang("es").quit, "Salir");
+        assert_eq!(TrayLabels::for_lang("fr").quit, "Quitter");
+        assert_eq!(TrayLabels::for_lang("de").quit, "Beenden");
+        assert_eq!(TrayLabels::for_lang("ja").quit, "終了");
+        assert_eq!(TrayLabels::for_lang("ko").quit, "종료");
+        assert_eq!(TrayLabels::for_lang("zh").quit, "退出");
+        assert_eq!(TrayLabels::for_lang("ru").quit, "Выход");
+        assert_eq!(TrayLabels::for_lang("unknown").quit, "Quit");
     }
 }

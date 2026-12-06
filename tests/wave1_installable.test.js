@@ -1426,18 +1426,29 @@ test('W1-09: fallback de conhecimento local sem recusa hardcoded quando sources=
   assert.doesNotMatch(result.text, /\[1\]/, 'Citações [n] não podem vazar no modo conhecimento local');
   assert.doesNotMatch(result.text, /Não foi possível obter e extrair conteúdo legível/i);
 
-  // 2. UI badge e footer para 0 fontes exibem modo conhecimento local + barra de ações
-  const badgeHtml = renderPipelineStatusBadge('completed', {
+  // 2. UI badge e footer para 0 fontes exibem modo conhecimento local + barra de ações (EN default + pt-BR)
+  const badgeHtmlEn = renderPipelineStatusBadge('completed', {
     extractedCount: 0,
     model: 'eriktonon/bonsai-2-uncensored:9b',
     durationMs: 1400
   });
-  assert.match(badgeHtml, /Conhecimento local \(sem fontes web\)/);
+  assert.match(badgeHtmlEn, /Local knowledge \(no web sources\)/);
+
+  const badgeHtmlPt = renderPipelineStatusBadge('completed', {
+    uiLang: 'pt-BR',
+    extractedCount: 0,
+    model: 'eriktonon/bonsai-2-uncensored:9b',
+    durationMs: 1400
+  });
+  assert.match(badgeHtmlPt, /Conhecimento local \(sem fontes web\)/);
 
   const footHtml = renderTurnSourcesFootnotes(77, [], { status: 'completed' });
-  assert.match(footHtml, /Respondido diretamente pelo modelo local/);
+  assert.match(footHtml, /Answered directly by the local model/);
   assert.match(footHtml, /data-copy-turn="77"/);
   assert.match(footHtml, /data-rewrite-turn="77"/);
+
+  const footHtmlPt = renderTurnSourcesFootnotes(77, [], { status: 'completed', uiLang: 'pt-BR' });
+  assert.match(footHtmlPt, /Respondido diretamente pelo modelo local/);
 
   // 3. searchBingRss extrai resultados relevantes e descarta resultados envenenados fora do tema
   const mockRss = `<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel>

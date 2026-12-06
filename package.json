@@ -15,6 +15,7 @@
   "files": [
     "bin/",
     "catalog/",
+    "public/i18n.js",
     "public/app.js",
     "public/desktop-bridge.js",
     "public/styles.css",

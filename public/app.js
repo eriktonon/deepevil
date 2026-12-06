@@ -3,6 +3,24 @@
 (function () {
   const MAX_ORIGINAL_ANSWER_CACHE = 20;
 
+  function getActiveUiLang() {
+    if (window.DeepEvilI18n && typeof window.DeepEvilI18n.getBrowserUiLang === 'function') {
+      return window.DeepEvilI18n.getBrowserUiLang();
+    }
+    return (
+      (document.documentElement &&
+        (document.documentElement.getAttribute('data-ui-lang') || document.documentElement.lang)) ||
+      'en'
+    );
+  }
+
+  function t(key, vars) {
+    if (window.DeepEvilI18n && typeof window.DeepEvilI18n.tClient === 'function') {
+      return window.DeepEvilI18n.tClient(key, vars);
+    }
+    return key;
+  }
+
   const STORAGE_KEYS = {
     model: 'deepevil_selected_model',
     focus: 'deepevil_selected_focus',
@@ -175,7 +193,7 @@
     const btn = document.querySelector(`[data-rewrite-turn="${CSS.escape(String(turnId))}"]`);
     if (!btn) return;
     btn.disabled = false;
-    const orig = btn.getAttribute('data-orig-label') || '↻ Regerar';
+    const orig = btn.getAttribute('data-orig-label') || t('action_rewrite');
     const labelEl = btn.querySelector('.rewrite-btn-label');
     if (labelEl) {
       labelEl.textContent = orig;
@@ -199,13 +217,13 @@
 
     const msg = document.createElement('span');
     msg.className = 'status-text';
-    msg.textContent = 'Conexão de streaming interrompida.';
+    msg.textContent = t('pipeline_reconnect_msg');
 
     const reconnectBtn = document.createElement('button');
     reconnectBtn.type = 'button';
     reconnectBtn.className = 'pipeline-reconnect-btn';
     reconnectBtn.setAttribute('data-reconnect-turn', String(turnId));
-    reconnectBtn.textContent = '↻ Reconectar';
+    reconnectBtn.textContent = t('pipeline_reconnect_btn');
 
     mainRow.appendChild(dot);
     mainRow.appendChild(msg);
@@ -571,8 +589,11 @@
     if (countEl) {
       countEl.textContent =
         comboboxFiltered.length === modelCatalog.length
-          ? `${modelCatalog.length} modelos disponíveis`
-          : `${comboboxFiltered.length} de ${modelCatalog.length} modelos`;
+          ? t('composer_model_count_all', { count: modelCatalog.length })
+          : t('composer_model_count_filtered', {
+              shown: comboboxFiltered.length,
+              total: modelCatalog.length
+            });
     }
 
     const fragment = document.createDocumentFragment();
@@ -581,7 +602,7 @@
       emptyLi.className = 'model-combobox-empty';
       emptyLi.setAttribute('role', 'option');
       emptyLi.setAttribute('aria-disabled', 'true');
-      emptyLi.textContent = 'Nenhum modelo encontrado.';
+      emptyLi.textContent = t('composer_model_empty');
       fragment.appendChild(emptyLi);
       comboboxActiveIndex = -1;
     } else {
@@ -845,9 +866,9 @@
         const statusTag =
           typeof m === 'object' && m !== null
             ? (m.active
-                ? 'Ativo'
+                ? t('mm_badge_active')
                 : m.installed
-                ? 'Instalado'
+                ? t('mm_badge_installed')
                 : m.zeroCopyOllama
                 ? '0-Copy'
                 : '')
@@ -1062,7 +1083,7 @@
   function showComposerError(message) {
     const slot = document.getElementById('composer-error-slot');
     if (!slot) return;
-    slot.textContent = String(message || 'Não foi possível enviar a pesquisa.');
+    slot.textContent = String(message || t('err_ask_send'));
     slot.hidden = false;
   }
 
@@ -1285,7 +1306,7 @@
       if (codeEl) {
         const rawCode = codeEl.textContent || '';
         copyTextToClipboard(rawCode)
-          .then(() => showTemporaryButtonFeedback(copyCodeBtn, null, 'Copiado'))
+          .then(() => showTemporaryButtonFeedback(copyCodeBtn, null, t('code_copied')))
           .catch(() => {});
       }
       return;
@@ -1299,7 +1320,7 @@
       if (proseEl) {
         const cleanText = extractCleanAnswerText(proseEl);
         copyTextToClipboard(cleanText)
-          .then(() => showTemporaryButtonFeedback(copyBtn, '.copy-btn-label', 'Copiado'))
+          .then(() => showTemporaryButtonFeedback(copyBtn, '.copy-btn-label', t('action_copied')))
           .catch(() => {});
       }
       return;
@@ -1331,13 +1352,13 @@
         setOriginalAnswerCache(turnId, answerEl.innerHTML);
       }
 
-      const targetLang = langSelect ? langSelect.value : 'pt-BR';
+      const targetLang = langSelect ? langSelect.value : getActiveUiLang();
       const selectedModel = modelSelect ? modelSelect.value : '';
       const labelEl = translateBtn.querySelector('.translate-btn-label');
 
       translateBtn.disabled = true;
       translateBtn.classList.add('is-translating');
-      if (labelEl) labelEl.textContent = 'Traduzindo…';
+      if (labelEl) labelEl.textContent = t('action_translating');
 
       const finishTranslation = (ok, meta) => {
         translateBtn.disabled = false;
@@ -1350,15 +1371,18 @@
           }
           if (labelEl) {
             if (meta && meta.cached) {
-              labelEl.textContent = `Traduzido (${targetLang}) · cache 0ms`;
+              labelEl.textContent = t('action_translated_cached', { lang: targetLang });
             } else if (meta && typeof meta.durationMs === 'number') {
-              labelEl.textContent = `Traduzido (${targetLang}) · ${(meta.durationMs / 1000).toFixed(1)}s`;
+              labelEl.textContent = t('action_translated_timed', {
+                lang: targetLang,
+                secs: (meta.durationMs / 1000).toFixed(1)
+              });
             } else {
-              labelEl.textContent = `Traduzido (${targetLang})`;
+              labelEl.textContent = t('action_translated', { lang: targetLang });
             }
           }
         } else if (labelEl) {
-          labelEl.textContent = 'Erro ao traduzir';
+          labelEl.textContent = t('action_translate_error');
         }
       };
 
@@ -1426,7 +1450,7 @@
         restoreBtn.hidden = true;
         if (translateBtn) {
           const labelEl = translateBtn.querySelector('.translate-btn-label');
-          if (labelEl) labelEl.textContent = 'Traduzir';
+          if (labelEl) labelEl.textContent = t('action_translate');
         }
         if (exportLink) {
           const baseHref = exportLink.getAttribute('data-export-base') || `/turns/${encodeURIComponent(turnId)}/export.md`;
@@ -1441,10 +1465,10 @@
     if (stopBtn) {
       const turnId = stopBtn.getAttribute('data-stop-turn');
       if (turnId && !stopBtn.disabled) {
-        const origLabel = stopBtn.getAttribute('data-orig-label') || stopBtn.textContent || '■ Parar';
+        const origLabel = stopBtn.getAttribute('data-orig-label') || stopBtn.textContent || t('pipeline_stop');
         stopBtn.setAttribute('data-orig-label', origLabel);
         stopBtn.disabled = true;
-        stopBtn.textContent = 'Parando…';
+        stopBtn.textContent = t('pipeline_stopping');
 
         const resetStopBtn = () => {
           if (document.body.contains(stopBtn)) {
@@ -1478,11 +1502,11 @@
       const modelSelect = document.getElementById('model-select');
       const selectedModel = modelSelect ? modelSelect.value : '';
       const labelEl = rewriteBtn.querySelector('.rewrite-btn-label');
-      const origLabel = rewriteBtn.getAttribute('data-orig-label') || (labelEl ? labelEl.textContent : rewriteBtn.textContent) || '↻ Regerar';
+      const origLabel = rewriteBtn.getAttribute('data-orig-label') || (labelEl ? labelEl.textContent : rewriteBtn.textContent) || t('action_rewrite');
       rewriteBtn.setAttribute('data-orig-label', origLabel);
 
       rewriteBtn.disabled = true;
-      if (labelEl) labelEl.textContent = 'Regerando…';
+      if (labelEl) labelEl.textContent = t('action_rewriting');
 
       const cache = getOriginalAnswerCache();
       cache.delete(String(turnId));
@@ -1497,7 +1521,7 @@
             resetRewriteButton(turnId);
             return null;
           }
-          if (labelEl) labelEl.textContent = 'Regerando…';
+          if (labelEl) labelEl.textContent = t('action_rewriting');
           return fetch(`/turns/${encodeURIComponent(turnId)}/rewrite`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -1673,11 +1697,11 @@
       questionInput.value = '';
       syncTextareaGrowMirror(questionInput);
       if (detail.isFollowUp) {
-        questionInput.placeholder = 'Faça uma pergunta de acompanhamento (mantém o contexto)…';
+        questionInput.placeholder = t('composer_placeholder_followup');
       }
     }
     if (submitLabel && detail.isFollowUp) {
-      submitLabel.textContent = 'Follow-up';
+      submitLabel.textContent = t('composer_submit_followup');
     }
     if (stageShell) {
       stageShell.classList.remove('stage-empty');
@@ -1725,9 +1749,9 @@
         }
 
         if (typeof onStatus === 'function') {
-          onStatus(`Carregando ${targetModel} no motor local…`);
+          onStatus(t('llm_loading_model', { model: targetModel }));
         } else {
-          showComposerError(`Inicializando motor local (llama-server) para ${targetModel}…`);
+          showComposerError(t('llm_booting_model', { model: targetModel }));
         }
 
         const matchedEntry = cachedCatalogEntries.find((m) => m.id === targetModel);
@@ -1744,12 +1768,10 @@
         const errMsg = String((err && err.message) || err || '');
         const notInstalled = /not installed|ERR_INVALID_PATH|not found in embedded/i.test(errMsg);
         if (notInstalled) {
-          showComposerError(
-            `Modelo ${targetModel} ainda não está instalado localmente. Escolha um tier instalado ou 0-Copy no gerenciador.`
-          );
+          showComposerError(t('llm_not_installed', { model: targetModel }));
           openModelManagerModal();
         } else {
-          showComposerError(`Falha ao iniciar motor local (${targetModel}): ${errMsg || 'verifique o gerenciador de tiers.'}`);
+          showComposerError(t('llm_start_failed', { model: targetModel, error: errMsg || '—' }));
         }
         return { ok: false, notInstalled, error: errMsg, modelId: targetModel };
       } finally {
@@ -1776,7 +1798,7 @@
     if (submitBtn) submitBtn.disabled = true;
 
     ensureDesktopLlmReadyForInference('', (statusMsg) => {
-      if (submitLabel && statusMsg) submitLabel.textContent = 'Carregando LLM…';
+      if (submitLabel && statusMsg) submitLabel.textContent = t('llm_loading_short');
       showComposerError(statusMsg);
     }).then((prep) => {
       if (submitBtn) submitBtn.disabled = false;
@@ -1827,7 +1849,7 @@
     const elt = detail.elt;
     if (elt && elt.id === 'ask-form') {
       const xhr = detail.xhr;
-      let msg = 'Não foi possível processar sua pergunta.';
+      let msg = t('err_ask_generic');
       if (xhr && xhr.responseText) {
         try {
           const parsed = new window.DOMParser().parseFromString(xhr.responseText, 'text/html');
@@ -1857,13 +1879,15 @@
   let activeDownloadProgressByModel = new Map();
   let currentTierFilter = 'all';
 
-  const TIER_GROUP_ORDER = [
-    { key: 'eco', title: 'Eco · 2B (521 MiB)', subtitle: '4–8 GB RAM · CPU-only / ultraleve' },
-    { key: 'light', title: 'Leve · 4B (1.1 GiB)', subtitle: '8–12 GB RAM · 4 GB VRAM' },
-    { key: 'balanced', title: 'Equilibrado · 8B / 9B', subtitle: '6–8 GB VRAM · Pesquisa rápida e uso corporativo' },
-    { key: 'standard_search', title: 'Padrão Search · 9B Flagship', subtitle: '8–16 GB VRAM · Melhor equilíbrio entre precisão e velocidade' },
-    { key: 'deep_research', title: 'Deep Research · 27B / 30B', subtitle: '16–24+ GB VRAM · Síntese analítica de longa janela' }
-  ];
+  function getTierGroupOrder() {
+    return [
+      { key: 'eco', title: t('mm_tier_eco_title'), subtitle: t('mm_tier_eco_sub') },
+      { key: 'light', title: t('mm_tier_light_title'), subtitle: t('mm_tier_light_sub') },
+      { key: 'balanced', title: t('mm_tier_balanced_title'), subtitle: t('mm_tier_balanced_sub') },
+      { key: 'standard_search', title: t('mm_tier_standard_title'), subtitle: t('mm_tier_standard_sub') },
+      { key: 'deep_research', title: t('mm_tier_deep_title'), subtitle: t('mm_tier_deep_sub') }
+    ];
+  }
 
   function getDesktopBridge() {
     return window.DeepEvilDesktop || null;
@@ -1918,7 +1942,7 @@
 
   function evaluateHardwareCompatibility(model, hw) {
     if (!hw || hw.supported === false || !hw.totalRamMiB) {
-      return { level: 'neutral', label: model.hardwareTarget || 'Requisito padrão' };
+      return { level: 'neutral', label: model.hardwareTarget || t('compat_default') };
     }
     const ramMiB = Number(hw.totalRamMiB || 0);
     const vramMiB = getMaxGpuVramMiB(hw);
@@ -1926,32 +1950,32 @@
     const needVram = Number(model.minVramMiB || 0);
 
     if (needVram === 0 && ramMiB >= needRam) {
-      return { level: 'ok', label: 'Compatível (CPU/RAM)' };
+      return { level: 'ok', label: t('compat_cpu_ram') };
     }
     if (vramMiB >= needVram && ramMiB >= needRam) {
-      return { level: 'ok', label: 'Compatível (GPU)' };
+      return { level: 'ok', label: t('compat_gpu') };
     }
     if (ramMiB >= needRam) {
-      return { level: 'warn', label: 'CPU / Offload Parcial' };
+      return { level: 'warn', label: t('compat_partial') };
     }
-    return { level: 'tight', label: 'Acima da RAM/VRAM atual' };
+    return { level: 'tight', label: t('compat_tight') };
   }
 
   function getModelStatusDescriptor(model) {
     if (activeDownloadProgressByModel.has(model.id)) {
-      return { key: 'Downloading', label: 'Baixando…', pillClass: 'de-pill-warn' };
+      return { key: 'Downloading', label: t('mm_badge_downloading'), pillClass: 'de-pill-warn' };
     }
     const raw = String(model.status || '');
     if (model.active || raw === 'Active') {
-      return { key: 'Active', label: 'Ativo', pillClass: 'de-pill-ok' };
+      return { key: 'Active', label: t('mm_badge_active'), pillClass: 'de-pill-ok' };
     }
     if (model.installed || raw === 'Installed') {
-      return { key: 'Installed', label: 'Instalado', pillClass: 'de-pill-info' };
+      return { key: 'Installed', label: t('mm_badge_installed'), pillClass: 'de-pill-info' };
     }
     if (model.zeroCopyOllama || raw === 'OllamaReusable') {
-      return { key: 'OllamaReusable', label: 'Reuso Ollama 0-Copy', pillClass: 'de-pill-amber' };
+      return { key: 'OllamaReusable', label: t('mm_badge_ollama_reuse'), pillClass: 'de-pill-amber' };
     }
-    return { key: 'NotInstalled', label: 'Baixar', pillClass: 'de-pill-neutral' };
+    return { key: 'NotInstalled', label: t('mm_badge_download'), pillClass: 'de-pill-neutral' };
   }
 
   function getFocusableInContainer(container) {
@@ -2042,12 +2066,12 @@
 
     if (cpuEl) {
       const coreLabel = hw.physicalCores ? ` (${hw.physicalCores} cores)` : '';
-      cpuEl.textContent = `${hw.cpuModel || 'CPU local'}${coreLabel}`;
+      cpuEl.textContent = `${hw.cpuModel || t('hw_cpu_fallback')}${coreLabel}`;
     }
     if (ramEl) {
       ramEl.textContent = hw.totalRamMiB
         ? formatMiBAsGiB(hw.totalRamMiB)
-        : 'Detecção via Desktop';
+        : t('hw_ram_desktop');
     }
     if (gpuEl) {
       const gpus = Array.isArray(hw.gpus) ? hw.gpus : [];
@@ -2056,9 +2080,9 @@
         const vram = primary.vramTotalMiB || primary.vramMiB || primary.vram_mib || 0;
         gpuEl.textContent = vram > 0
           ? `${primary.name || 'GPU'} (${formatMiBAsGiB(vram)})`
-          : (primary.name || 'GPU detectada');
+          : (primary.name || t('hw_gpu_detected'));
       } else {
-        gpuEl.textContent = hw.supported === false ? 'Indisponível no navegador' : 'CPU-only (sem GPU dedicada)';
+        gpuEl.textContent = hw.supported === false ? t('hw_gpu_browser') : t('hw_gpu_cpu_only');
       }
     }
     if (backendEl) {
@@ -2076,13 +2100,13 @@
 
     if (!chosen) {
       btn.disabled = true;
-      labelSpan.textContent = 'Selecione um modelo';
+      labelSpan.textContent = t('onboarding_select_model');
       return;
     }
 
     btn.disabled = Boolean(activeDownloadModelId);
     if (!isDesk) {
-      labelSpan.textContent = 'Selecionar modelo na barra';
+      labelSpan.textContent = t('onboarding_web_select_cta');
       return;
     }
 
@@ -2091,11 +2115,11 @@
     const allowReuse = reuseCheck ? reuseCheck.checked : true;
 
     if (st.key === 'Installed' || st.key === 'Active') {
-      labelSpan.textContent = 'Ativar modelo agora';
+      labelSpan.textContent = t('onboarding_activate_now');
     } else if (st.key === 'OllamaReusable' && allowReuse) {
-      labelSpan.textContent = 'Reusar blob Ollama (0-Copy) e ativar';
+      labelSpan.textContent = t('onboarding_reuse_activate');
     } else {
-      labelSpan.textContent = `Instalar e ativar (${formatBytesCompact(chosen.sizeBytes)})`;
+      labelSpan.textContent = t('onboarding_install_size', { size: formatBytesCompact(chosen.sizeBytes) });
     }
   }
 
@@ -2161,7 +2185,7 @@
       if (isRecommended) {
         const recPill = document.createElement('span');
         recPill.className = 'de-pill de-pill-amber';
-        recPill.textContent = 'Recomendado';
+        recPill.textContent = t('mm_badge_recommended');
         badgesWrap.appendChild(recPill);
       }
 
@@ -2209,12 +2233,12 @@
       renderHardwareTelemetry(hwResult.value);
     } else {
       const hwErr = hwResult.status === 'rejected'
-        ? String((hwResult.reason && hwResult.reason.message) || hwResult.reason || 'Falha na sonda de hardware')
-        : 'Sonda de hardware indisponível';
+        ? String((hwResult.reason && hwResult.reason.message) || hwResult.reason || t('hw_cpu_unavailable'))
+        : t('hw_cpu_unavailable');
       errors.push(`Hardware: ${hwErr}`);
       renderHardwareTelemetry({
         supported: false,
-        cpuModel: 'Detecção indisponível',
+        cpuModel: t('hw_cpu_unavailable'),
         physicalCores: 0,
         totalRamMiB: 0,
         gpus: [],
@@ -2227,21 +2251,21 @@
       renderOnboardingTierCards();
     } else {
       const catErr = catalogResult.status === 'rejected'
-        ? String((catalogResult.reason && catalogResult.reason.message) || catalogResult.reason || 'Falha ao consultar catálogo')
-        : 'Catálogo vazio';
-      errors.push(`Catálogo: ${catErr}`);
+        ? String((catalogResult.reason && catalogResult.reason.message) || catalogResult.reason || t('onboarding_catalog_error'))
+        : t('onboarding_catalog_error');
+      errors.push(catErr);
     }
 
     if (errors.length > 0) {
       setInlineFeedback(
         'onboarding-feedback',
-        `Não foi possível consultar todos os dados locais (${errors.join(' · ')}).`,
+        `${t('onboarding_catalog_error')} (${errors.join(' · ')})`,
         'error'
       );
     } else if (!bridge.isDesktop()) {
       setInlineFeedback(
         'onboarding-feedback',
-        'Modo navegador Web detectado: você pode selecionar modelos já instalados no servidor local. Downloads GGUF automáticos e sonda de GPU operam no DeepEvil Desktop.',
+        t('onboarding_web_notice'),
         'info'
       );
     }
@@ -2275,20 +2299,20 @@
         activeDownloadModelId = chosen.id;
         if (progressPanel) progressPanel.hidden = false;
         if (stageEl) stageEl.textContent = allowReuse && st.key === 'OllamaReusable'
-          ? 'Verificando e vinculando blob Ollama (0-Copy)…'
-          : 'Iniciando download verificado…';
+          ? t('onboarding_linking_ollama')
+          : t('onboarding_starting_dl');
         updateOnboardingInstallCta();
 
         const installRes = await bridge.installModel(chosen.id, allowReuse);
         if (installRes && installRes.ok === false) {
           activeDownloadModelId = '';
           updateOnboardingInstallCta();
-          setInlineFeedback('onboarding-feedback', installRes.error || 'Falha na instalação do modelo.', 'error');
+          setInlineFeedback('onboarding-feedback', installRes.error || t('dl_stage_error'), 'error');
           return;
         }
       }
 
-      if (stageEl) stageEl.textContent = 'Ativando modelo no llama-server…';
+      if (stageEl) stageEl.textContent = t('onboarding_activating');
       await bridge.activateModel(chosen.id, { ctxSize: chosen.recommendedCtx });
       await bridge.saveSettings({ onboardingCompleted: true }).catch(() => {});
 
@@ -2309,7 +2333,7 @@
       updateOnboardingInstallCta();
       setInlineFeedback(
         'onboarding-feedback',
-        String((err && err.message) || err || 'Erro ao preparar o modelo selecionado.'),
+        String((err && err.message) || err || t('dl_stage_error')),
         'error'
       );
     }
@@ -2328,15 +2352,15 @@
       setInlineFeedback(
         'onboarding-feedback',
         keepPartial
-          ? 'Download pausado preservando o arquivo parcial (.part) para retomada.'
-          : 'Download cancelado e arquivo temporário removido.',
+          ? t('onboarding_paused_msg')
+          : t('onboarding_cancelled_msg'),
         'info'
       );
       updateOnboardingInstallCta();
       renderOnboardingTierCards();
       renderModelManagerList();
     } catch (err) {
-      setInlineFeedback('onboarding-feedback', String((err && err.message) || 'Falha ao cancelar download.'), 'error');
+      setInlineFeedback('onboarding-feedback', String((err && err.message) || t('dl_stage_error')), 'error');
     }
   }
 
@@ -2351,8 +2375,8 @@
     if (unloadBtn) {
       unloadBtn.disabled = !isDesk;
       unloadBtn.title = isDesk
-        ? 'Encerrar llama-server imediatamente para liberar VRAM/RAM'
-        : 'Disponível no DeepEvil Desktop';
+        ? t('mm_unload_vram_title')
+        : t('mm_desktop_only_dl');
     }
 
     if (!runtimeStatus) return;
@@ -2360,12 +2384,12 @@
     const isActive = state === 'ready' || state === 'running';
     if (badgeEl) {
       badgeEl.textContent = isActive
-        ? `Ativo · ${runtimeStatus.activeBackend || 'local'}`
+        ? t('rt_active', { backend: runtimeStatus.activeBackend || 'local' })
         : state === 'loading'
-        ? 'Carregando modelo…'
+        ? t('rt_loading')
         : state === 'unloaded' || state === 'idle'
-        ? 'Em espera (VRAM liberada)'
-        : `Estado: ${state}`;
+        ? t('rt_unloaded')
+        : `${state}`;
       badgeEl.className = `de-pill ${isActive ? 'de-pill-ok' : state === 'loading' ? 'de-pill-warn' : 'de-pill-neutral'}`;
     }
 
@@ -2377,9 +2401,9 @@
       }
       if (runtimeStatus.vramEstMiB) parts.push(`~${formatMiBAsGiB(runtimeStatus.vramEstMiB)} VRAM`);
       if (Number.isFinite(Number(runtimeStatus.idleCountdownSecs)) && Number(runtimeStatus.idleCountdownSecs) > 0) {
-        parts.push(`auto-unload ${runtimeStatus.idleCountdownSecs}s`);
+        parts.push(t('rt_auto_unload', { secs: runtimeStatus.idleCountdownSecs }));
       }
-      metaEl.textContent = parts.join(' · ') || 'Motor local pronto';
+      metaEl.textContent = parts.join(' · ') || t('mm_runtime_local');
     }
   }
 
@@ -2402,9 +2426,10 @@
     const activeModelFromSelect = document.getElementById('model-select')?.value || '';
     const frag = document.createDocumentFragment();
 
+    const tierGroups = getTierGroupOrder();
     const groups = currentTierFilter === 'all'
-      ? TIER_GROUP_ORDER
-      : TIER_GROUP_ORDER.filter((g) => g.key === currentTierFilter);
+      ? tierGroups
+      : tierGroups.filter((g) => g.key === currentTierFilter);
 
     let totalRendered = 0;
 
@@ -2459,7 +2484,7 @@
         if (model.flagship) {
           const flagBadge = document.createElement('span');
           flagBadge.className = 'de-pill de-pill-amber';
-          flagBadge.textContent = 'Flagship';
+          flagBadge.textContent = t('mm_badge_flagship');
           nameLine.appendChild(flagBadge);
         }
 
@@ -2478,7 +2503,12 @@
         const specsLine = document.createElement('div');
         specsLine.className = 'mm-model-specs tabular-nums';
         const ctxK = Math.round(Number(model.recommendedCtx || 16384) / 1024);
-        specsLine.textContent = `${formatBytesCompact(model.sizeBytes)} · RAM mín. ${formatMiBAsGiB(model.minRamMiB)}${model.minVramMiB ? ` · VRAM mín. ${formatMiBAsGiB(model.minVramMiB)}` : ' · CPU-only'} · Contexto ${ctxK}K`;
+        const ramPart = t('mm_row_min_ram', { ram: formatMiBAsGiB(model.minRamMiB) });
+        const vramPart = model.minVramMiB
+          ? t('mm_row_min_vram', { vram: formatMiBAsGiB(model.minVramMiB) })
+          : 'CPU-only';
+        const ctxPart = t('mm_row_context', { ctx: `${ctxK}K` });
+        specsLine.textContent = `${formatBytesCompact(model.sizeBytes)} · ${ramPart} · ${vramPart} · ${ctxPart}`;
 
         const compatPill = document.createElement('span');
         compatPill.className = `mm-compat-tag is-${compat.level}`;
@@ -2517,13 +2547,13 @@
           cancelBtn.className = 'de-btn de-btn-danger de-btn-sm';
           cancelBtn.setAttribute('data-mm-action', 'cancel');
           cancelBtn.setAttribute('data-model-id', model.id);
-          cancelBtn.textContent = 'Cancelar';
+          cancelBtn.textContent = t('mm_btn_cancel');
           actionsCol.appendChild(cancelBtn);
         } else {
           if (status.key === 'Active') {
             const activeLbl = document.createElement('span');
             activeLbl.className = 'mm-active-label';
-            activeLbl.textContent = 'Em uso';
+            activeLbl.textContent = t('mm_btn_in_use');
             actionsCol.appendChild(activeLbl);
           } else if (status.key === 'Installed') {
             const actBtn = document.createElement('button');
@@ -2531,7 +2561,7 @@
             actBtn.className = 'de-btn de-btn-primary de-btn-sm';
             actBtn.setAttribute('data-mm-action', 'activate');
             actBtn.setAttribute('data-model-id', model.id);
-            actBtn.textContent = 'Ativar';
+            actBtn.textContent = t('mm_btn_activate');
             actionsCol.appendChild(actBtn);
           } else if (status.key === 'OllamaReusable') {
             const reuseBtn = document.createElement('button');
@@ -2539,7 +2569,7 @@
             reuseBtn.className = 'de-btn de-btn-primary de-btn-sm';
             reuseBtn.setAttribute('data-mm-action', isDesk ? 'install' : 'activate');
             reuseBtn.setAttribute('data-model-id', model.id);
-            reuseBtn.textContent = isDesk ? 'Reusar 0-Copy' : 'Selecionar';
+            reuseBtn.textContent = isDesk ? t('mm_btn_reuse') : t('mm_btn_activate');
             actionsCol.appendChild(reuseBtn);
           } else {
             const dlBtn = document.createElement('button');
@@ -2549,9 +2579,9 @@
             dlBtn.setAttribute('data-model-id', model.id);
             if (!isDesk) {
               dlBtn.disabled = true;
-              dlBtn.title = 'Download GGUF gerenciado requer DeepEvil Desktop';
+              dlBtn.title = t('mm_desktop_only_dl');
             }
-            dlBtn.textContent = 'Instalar';
+            dlBtn.textContent = t('mm_btn_install');
             actionsCol.appendChild(dlBtn);
           }
 
@@ -2561,8 +2591,8 @@
             delBtn.className = 'de-btn de-btn-ghost de-btn-sm';
             delBtn.setAttribute('data-mm-action', 'delete');
             delBtn.setAttribute('data-model-id', model.id);
-            delBtn.title = 'Remove apenas a cópia em deepevil/models sem alterar ~/.ollama/models/blobs';
-            delBtn.textContent = 'Remover cópia local';
+            delBtn.title = t('mm_btn_remove_title');
+            delBtn.textContent = t('mm_btn_remove');
             actionsCol.appendChild(delBtn);
           }
         }
@@ -2578,7 +2608,7 @@
     if (totalRendered === 0) {
       const empty = document.createElement('div');
       empty.className = 'mm-empty-state';
-      empty.textContent = 'Nenhum modelo encontrado para o filtro selecionado.';
+      empty.textContent = t('mm_empty');
       frag.appendChild(empty);
     }
 
@@ -2607,7 +2637,7 @@
     if (catalogResult.status === 'fulfilled' && catalogResult.value) {
       cachedCatalogEntries = Array.isArray(catalogResult.value.catalog) ? catalogResult.value.catalog : [];
     } else if (catalogResult.status === 'rejected') {
-      errors.push(`Catálogo: ${String((catalogResult.reason && catalogResult.reason.message) || catalogResult.reason)}`);
+      errors.push(String((catalogResult.reason && catalogResult.reason.message) || catalogResult.reason));
     }
 
     if (rtResult.status === 'fulfilled' && rtResult.value) {
@@ -2619,7 +2649,7 @@
 
     renderModelManagerList();
     if (errors.length > 0) {
-      setInlineFeedback('mm-feedback', `Falha parcial ao carregar dados do gerenciador (${errors.join(' · ')}).`, 'error');
+      setInlineFeedback('mm-feedback', `${t('onboarding_catalog_error')} (${errors.join(' · ')})`, 'error');
     }
   }
 
@@ -2634,7 +2664,7 @@
         activeDownloadModelId = modelId;
         activeDownloadProgressByModel.set(modelId, {
           stage: 'oci',
-          stageLabel: 'Iniciando download…',
+          stageLabel: t('onboarding_starting_dl'),
           bytesDone: 0,
           bytesTotal: 0
         });
@@ -2643,32 +2673,32 @@
         if (res && res.ok === false) {
           activeDownloadModelId = '';
           activeDownloadProgressByModel.delete(modelId);
-          setInlineFeedback('mm-feedback', res.error || 'Falha ao instalar modelo.', 'error');
+          setInlineFeedback('mm-feedback', res.error || t('dl_stage_error'), 'error');
         } else {
           activeDownloadModelId = '';
           activeDownloadProgressByModel.delete(modelId);
-          setInlineFeedback('mm-feedback', `Modelo ${modelId} instalado e verificado via SHA-256.`, 'ok');
+          setInlineFeedback('mm-feedback', t('mm_installed_ok', { model: modelId }), 'ok');
         }
       } else if (action === 'activate') {
         const entry = cachedCatalogEntries.find((m) => m.id === modelId);
         const res = await bridge.activateModel(modelId, entry ? { ctxSize: entry.recommendedCtx } : {});
         if (res && res.ok === false) {
-          setInlineFeedback('mm-feedback', res.error || 'Falha ao ativar modelo.', 'error');
+          setInlineFeedback('mm-feedback', res.error || t('dl_stage_error'), 'error');
         } else {
           syncActiveModelAcrossUi(modelId);
-          setInlineFeedback('mm-feedback', `Modelo ativo alterado para ${modelId} sem reiniciar o app.`, 'ok');
+          setInlineFeedback('mm-feedback', t('mm_activated_ok', { model: modelId }), 'ok');
         }
       } else if (action === 'cancel') {
         await bridge.cancelModelDownload(modelId, false);
         activeDownloadModelId = '';
         activeDownloadProgressByModel.delete(modelId);
-        setInlineFeedback('mm-feedback', `Download de ${modelId} cancelado.`, 'info');
+        setInlineFeedback('mm-feedback', t('mm_cancelled_ok', { model: modelId }), 'info');
       } else if (action === 'delete') {
         const res = await bridge.deleteModel(modelId);
         if (res && res.ok === false) {
-          setInlineFeedback('mm-feedback', res.error || 'Não foi possível remover a cópia local.', 'error');
+          setInlineFeedback('mm-feedback', res.error || t('dl_stage_error'), 'error');
         } else {
-          setInlineFeedback('mm-feedback', `Cópia local de ${modelId} removida (cache ~/.ollama preservado).`, 'info');
+          setInlineFeedback('mm-feedback', t('mm_deleted_ok', { model: modelId }), 'info');
         }
       }
 
@@ -2682,7 +2712,7 @@
       renderModelManagerList();
       await refreshOllamaModelsDropdown();
     } catch (err) {
-      setInlineFeedback('mm-feedback', String((err && err.message) || err || 'Operação falhou.'), 'error');
+      setInlineFeedback('mm-feedback', String((err && err.message) || err || t('dl_stage_error')), 'error');
     } finally {
       if (buttonEl && document.body.contains(buttonEl)) {
         buttonEl.disabled = false;
@@ -2697,23 +2727,20 @@
     try {
       const res = await bridge.unloadLlmNow();
       if (res && res.ok === false) {
-        setInlineFeedback('mm-feedback', res.error || 'Descarregamento indisponível neste modo.', 'info');
+        setInlineFeedback('mm-feedback', res.error || t('mm_unload_unavailable'), 'info');
         return;
       }
       const rtStatus = await bridge.getRuntimeStatus();
       cachedRuntimeStatus = rtStatus;
       renderRuntimeStrip(rtStatus);
-      setInlineFeedback('mm-feedback', 'VRAM descarregada com sucesso. O modelo será recarregado automaticamente na próxima pesquisa.', 'ok');
+      setInlineFeedback('mm-feedback', t('mm_unloaded_ok'), 'ok');
     } catch (err) {
-      setInlineFeedback('mm-feedback', String((err && err.message) || 'Falha ao descarregar VRAM.'), 'error');
+      setInlineFeedback('mm-feedback', String((err && err.message) || t('mm_unload_unavailable')), 'error');
     }
   }
 
   function showRuntimeOomAlert(eventPayload) {
-    const msg = String(
-      (eventPayload && eventPayload.message) ||
-      'Memória de GPU (VRAM) insuficiente para o tier atual. Camadas GPU foram reduzidas automaticamente (ERR_LLAMA_OOM_FALLBACK).'
-    );
+    const msg = String((eventPayload && eventPayload.message) || t('oom_default'));
     const gpuInfo = eventPayload && eventPayload.gpuLayers !== undefined
       ? ` (-ngl ${eventPayload.gpuLayers})`
       : '';
@@ -2732,13 +2759,13 @@
       switchBtn.type = 'button';
       switchBtn.className = 'de-btn de-btn-secondary de-btn-sm';
       switchBtn.setAttribute('data-open-model-manager', '1');
-      switchBtn.textContent = 'Trocar tier';
+      switchBtn.textContent = t('oom_switch_tier');
 
       const dismissBtn = document.createElement('button');
       dismissBtn.type = 'button';
       dismissBtn.className = 'de-btn de-btn-ghost de-btn-sm';
       dismissBtn.setAttribute('data-dismiss-runtime-alert', '1');
-      dismissBtn.textContent = 'Dispensar';
+      dismissBtn.textContent = t('oom_dismiss');
 
       actions.appendChild(switchBtn);
       actions.appendChild(dismissBtn);
@@ -2756,12 +2783,12 @@
   function handleDownloadProgressEvent(payload) {
     if (!payload || !payload.modelId) return;
     const stageMap = {
-      oci: 'Baixando via OCI Registry…',
-      hf: 'Baixando via Hugging Face (fallback)…',
-      'ollama-reuse': 'Reutilizando blob local do Ollama (0-Copy)…',
-      'verifying-sha256': 'Verificando SHA-256…',
-      ready: 'Integridade verificada — pronto para ativar',
-      error: payload.message || 'Erro no download do modelo'
+      oci: t('dl_stage_oci'),
+      hf: t('dl_stage_hf'),
+      'ollama-reuse': t('dl_stage_ollama'),
+      'verifying-sha256': t('dl_stage_sha'),
+      ready: t('dl_stage_ready'),
+      error: payload.message || t('dl_stage_error')
     };
     const stage = String(payload.stage || 'oci');
     const stageLabel = stageMap[stage] || stage;
@@ -2887,7 +2914,7 @@
       askFeedback.hidden = true;
     }
     if (statusEl) {
-      statusEl.textContent = 'Carregando trecho sanitizado da fonte…';
+      statusEl.textContent = t('reader_loading');
       statusEl.hidden = false;
     }
     if (extBtn) extBtn.disabled = true;
@@ -2900,7 +2927,7 @@
       const data = await res.json();
       if (!res.ok || !data || !data.ok) {
         if (statusEl) {
-          statusEl.textContent = (data && data.error) || 'Não foi possível carregar esta fonte.';
+          statusEl.textContent = (data && data.error) || t('reader_load_error');
           statusEl.hidden = false;
         }
         return;
@@ -2915,9 +2942,9 @@
       };
 
       if (badgeEl) badgeEl.textContent = `[${data.citationIndex || 1}]`;
-      if (domainEl) domainEl.textContent = data.domain || 'fonte';
-      if (wordsEl) wordsEl.textContent = `${Number(data.wordCount || 0)} palavras`;
-      if (titleEl) titleEl.textContent = data.title || data.domain || 'Fonte verificada';
+      if (domainEl) domainEl.textContent = data.domain || t('reader_default_domain');
+      if (wordsEl) wordsEl.textContent = t('reader_words', { count: Number(data.wordCount || 0) });
+      if (titleEl) titleEl.textContent = data.title || data.domain || t('sources_verified_title_fallback');
       if (extBtn) extBtn.disabled = !data.url || data.url === '#';
       if (statusEl) statusEl.hidden = true;
 
@@ -2929,7 +2956,7 @@
       }
     } catch (_) {
       if (statusEl) {
-        statusEl.textContent = 'Erro de rede ao carregar a prévia isolada da fonte.';
+        statusEl.textContent = t('reader_net_error');
         statusEl.hidden = false;
       }
     }
@@ -2959,14 +2986,14 @@
 
       if (!activeReaderSource || !activeReaderSource.id) {
         if (feedback) {
-          feedback.textContent = 'Abra uma fonte antes de perguntar sobre ela.';
+          feedback.textContent = t('reader_ask_need_source');
           feedback.hidden = false;
         }
         return;
       }
       if (!question) {
         if (feedback) {
-          feedback.textContent = 'Digite uma pergunta sobre esta página.';
+          feedback.textContent = t('reader_ask_need_question');
           feedback.hidden = false;
         }
         if (input) input.focus();
@@ -2975,14 +3002,14 @@
 
       if (submitBtn) submitBtn.disabled = true;
       if (feedback) {
-        feedback.textContent = 'Criando análise ancorada nesta página…';
+        feedback.textContent = t('reader_ask_creating');
         feedback.hidden = false;
       }
 
       try {
         const convId = document.getElementById('active-conversation-id')?.value || '';
         const model = document.getElementById('model-select')?.value || '';
-        const searchLang = document.getElementById('lang-select')?.value || 'pt-BR';
+        const searchLang = document.getElementById('lang-select')?.value || getActiveUiLang();
         const focusMode = document.getElementById('focus-select')?.value || 'web';
         const searchScope = document.getElementById('scope-select')?.value || 'global';
 
@@ -2994,7 +3021,7 @@
         });
         if (!prep || !prep.ok) {
           if (feedback) {
-            feedback.textContent = (prep && prep.error) || 'Ative um modelo local antes de perguntar sobre esta página.';
+            feedback.textContent = (prep && prep.error) || t('reader_ask_need_model');
             feedback.hidden = false;
           }
           return;
@@ -3016,7 +3043,7 @@
 
         if (!res.ok || !data || !data.ok) {
           if (feedback) {
-            feedback.textContent = (data && data.error) || 'Não foi possível enviar a pergunta.';
+            feedback.textContent = (data && data.error) || t('reader_ask_send_error');
             feedback.hidden = false;
           }
           return;
@@ -3052,7 +3079,7 @@
 
         if (input) input.value = '';
         if (feedback) {
-          feedback.textContent = 'Pergunta enviada com isolamento anti-prompt-injection.';
+          feedback.textContent = t('reader_ask_sent');
           feedback.hidden = false;
         }
 
@@ -3061,7 +3088,7 @@
         }
       } catch (_) {
         if (feedback) {
-          feedback.textContent = 'Erro de rede ao consultar esta página.';
+          feedback.textContent = t('reader_ask_net_error');
           feedback.hidden = false;
         }
       } finally {
@@ -3086,7 +3113,7 @@
       const pill = document.createElement('span');
       const configured = Boolean(item.info && item.info.configured);
       pill.className = `de-pill ${configured ? 'de-pill-ok' : 'de-pill-neutral'}`;
-      pill.textContent = configured ? `${item.label}: ***` : `${item.label}: não configurada`;
+      pill.textContent = configured ? `${item.label}: ***` : `${item.label}: ${t('settings_secrets_unset')}`;
       frag.appendChild(pill);
     });
     container.replaceChildren(frag);
@@ -3105,7 +3132,7 @@
     const modelsDirEl = document.getElementById('setting-storage-modelsDir');
 
     if (desktopBadge) {
-      desktopBadge.textContent = isDesk ? 'Desktop IPC' : 'Modo Web (somente leitura)';
+      desktopBadge.textContent = isDesk ? t('settings_mode_desktop') : t('settings_mode_web');
       desktopBadge.className = `de-pill ${isDesk ? 'de-pill-ok' : 'de-pill-neutral'}`;
     }
     [backendEl, gpuLayersEl, modelsDirEl].forEach((el) => {
@@ -3115,7 +3142,7 @@
     try {
       const res = await bridge.readSettings();
       if (!res || !res.ok || !res.settings) {
-        setInlineFeedback('settings-feedback', (res && res.error) || 'Não foi possível carregar configurações.', 'error');
+        setInlineFeedback('settings-feedback', (res && res.error) || t('settings_load_error'), 'error');
         return;
       }
 
@@ -3151,8 +3178,65 @@
 
       renderSecretsSummary(res.secrets || {});
     } catch (_) {
-      setInlineFeedback('settings-feedback', 'Falha ao carregar configurações atuais.', 'error');
+      setInlineFeedback('settings-feedback', t('settings_load_error'), 'error');
     }
+  }
+
+  function reloadWithoutQueryUiLang() {
+    try {
+      const u = new URL(window.location.href);
+      if (u.searchParams.has('uiLang')) {
+        u.searchParams.delete('uiLang');
+        window.location.assign(u.pathname + u.search + u.hash);
+        return;
+      }
+    } catch (_) {}
+    window.location.reload();
+  }
+
+  async function persistUiLanguageAndReload(nextLang) {
+    const cleanLang = String(nextLang || '').trim();
+    if (!cleanLang) return;
+    const bridge = getDesktopBridge();
+    try {
+      if (bridge && typeof bridge.saveSettings === 'function') {
+        const res = await bridge.saveSettings({ ui: { language: cleanLang } });
+        if (!res || res.ok === false) {
+          return false;
+        }
+      } else {
+        const res = await fetch('/api/settings', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ ui: { language: cleanLang } })
+        });
+        if (!res.ok) return false;
+      }
+      safeStorageSet(STORAGE_KEYS.lang, cleanLang);
+      document.documentElement.lang = cleanLang;
+      document.documentElement.setAttribute('data-ui-lang', cleanLang);
+      reloadWithoutQueryUiLang();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function bindUiLanguageSwitcher(root) {
+    const selectEl = (root || document).querySelector('#ui-lang-select');
+    if (!selectEl || selectEl.dataset.uiLangBound) return;
+    selectEl.dataset.uiLangBound = '1';
+    selectEl.addEventListener('change', async () => {
+      const nextLang = selectEl.value;
+      const prevLang = getActiveUiLang();
+      if (!nextLang || nextLang === prevLang) return;
+      selectEl.disabled = true;
+      const ok = await persistUiLanguageAndReload(nextLang);
+      if (!ok) {
+        selectEl.value = prevLang;
+        selectEl.disabled = false;
+      }
+    });
   }
 
   function bindSettingsForm() {
@@ -3165,11 +3249,12 @@
       const bridge = getDesktopBridge();
       if (!bridge) return;
 
+      const prevUiLang = getActiveUiLang();
       const saveBtn = document.getElementById('settings-save-btn');
       if (saveBtn) saveBtn.disabled = true;
-      setInlineFeedback('settings-feedback', 'Salvando configurações…', 'info');
+      setInlineFeedback('settings-feedback', t('settings_saving'), 'info');
 
-      const langVal = document.getElementById('setting-ui-language')?.value || 'pt-BR';
+      const langVal = document.getElementById('setting-ui-language')?.value || prevUiLang || 'en';
       const focusVal = document.getElementById('setting-ui-defaultFocus')?.value || 'web';
       const scopeVal = document.getElementById('setting-ui-defaultScope')?.value || 'global';
       const trayVal = Boolean(document.getElementById('setting-ui-minimizeToTray')?.checked);
@@ -3209,7 +3294,7 @@
       try {
         const res = await bridge.saveSettings(patch);
         if (!res || !res.ok) {
-          setInlineFeedback('settings-feedback', (res && res.error) || 'Não foi possível salvar configurações.', 'error');
+          setInlineFeedback('settings-feedback', (res && res.error) || t('settings_save_error'), 'error');
           return;
         }
 
@@ -3219,9 +3304,14 @@
         safeStorageSet(STORAGE_KEYS.scope, scopeVal);
         syncPersistentControls(document);
 
-        setInlineFeedback('settings-feedback', 'Configurações salvas atomicamente em config.json (0600).', 'ok');
+        setInlineFeedback('settings-feedback', t('settings_saved'), 'ok');
+        if (langVal !== prevUiLang) {
+          document.documentElement.lang = langVal;
+          document.documentElement.setAttribute('data-ui-lang', langVal);
+          window.setTimeout(() => reloadWithoutQueryUiLang(), 250);
+        }
       } catch (err) {
-        setInlineFeedback('settings-feedback', String((err && err.message) || 'Erro ao salvar configurações.'), 'error');
+        setInlineFeedback('settings-feedback', String((err && err.message) || t('settings_save_error')), 'error');
       } finally {
         if (saveBtn) saveBtn.disabled = false;
       }
@@ -3232,6 +3322,7 @@
     const bridge = getDesktopBridge();
     bindReaderAskForm();
     bindSettingsForm();
+    bindUiLanguageSwitcher(document);
 
     const reuseCheck = document.getElementById('onboarding-ollama-reuse');
     if (reuseCheck && !reuseCheck.dataset.reuseBound) {
@@ -3260,6 +3351,7 @@
     applySidebarFilter();
     bindTextareaAutoGrow(document);
     syncPersistentControls(document);
+    bindUiLanguageSwitcher(document);
     refreshOllamaModelsDropdown();
     ensureLiveStreamsConnected(document);
     initDesktopUxBridge();
@@ -3273,6 +3365,7 @@
     applySidebarFilter();
     bindTextareaAutoGrow(event.target);
     syncPersistentControls(document);
+    bindUiLanguageSwitcher(document);
     ensureLiveStreamsConnected(document);
   });
 

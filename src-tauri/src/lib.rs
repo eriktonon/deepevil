@@ -325,18 +325,26 @@ async fn save_settings(
     state: State<'_, AppState>,
     patch: AppConfigPatch,
 ) -> AppResult<AppConfig> {
-    let (updated, backend_changed) = {
+    let (updated, backend_changed, language_changed) = {
         let mut cfg = state.config.lock().await;
         let old_backend = cfg.llm.backend.clone();
+        let old_language = cfg.ui.language.clone();
         let updated = validate_and_apply_patch(&cfg, patch, &state.paths.home_dir)?;
         write_config_atomic(&state.paths.config_path, &updated)?;
         state
             .supervisor
             .set_idle_unload_secs(updated.llm.idle_unload_secs);
-        let changed = updated.llm.backend != old_backend;
+        let backend_changed = updated.llm.backend != old_backend;
+        let language_changed = updated.ui.language != old_language;
         *cfg = updated.clone();
-        (updated, changed)
+        (updated, backend_changed, language_changed)
     };
+    if language_changed {
+        let guard = state.tray_handle.lock().await;
+        if let Some(handle) = guard.as_ref() {
+            handle.set_language(&updated.ui.language).await;
+        }
+    }
     // If user switched GPU backend (e.g. CUDA <-> Vulkan <-> CPU), unload old llama-server immediately
     if backend_changed {
         let _ = state
@@ -595,8 +603,15 @@ pub fn run() {
             });
             let tray_handle_app = app_handle.clone();
             tauri::async_runtime::spawn(async move {
+                let initial_ui_lang = {
+                    let state = tray_handle_app.state::<AppState>();
+                    let cfg = state.config.lock().await;
+                    cfg.ui.language.clone()
+                };
                 let (tx, mut rx) = mpsc::unbounded_channel::<TrayAction>();
-                if let Some(handle) = tray::spawn_tray(tx, tray_icon_rgba).await {
+                if let Some(handle) =
+                    tray::spawn_tray(tx, tray_icon_rgba, &initial_ui_lang).await
+                {
                     let state = tray_handle_app.state::<AppState>();
                     state.tray_active.store(true, Ordering::Relaxed);
                     {

@@ -67,6 +67,13 @@ const {
   createDesktopAuthManager,
   asyncHandler
 } = require('./security');
+const {
+  DEFAULT_UI_LANG,
+  normalizeUiLang,
+  tryParseExactUiLang,
+  detectEnvUiLang,
+  t
+} = require('../public/i18n');
 
 const MAX_QUESTION_LENGTH = 2000;
 
@@ -721,9 +728,46 @@ function createApp(options = {}) {
   const env = runtimeEnv;
   const resolvedPaths = resolveAppPaths(runtimeEnv);
   const configPath = options.configPath ? path.resolve(options.configPath) : resolvedPaths.configPath;
-  let appConfig = options.config
+  const hasInjectedConfig = Boolean(options.config);
+  let appConfig = hasInjectedConfig
     ? JSON.parse(JSON.stringify(options.config))
     : readConfig(runtimeEnv, { configPath });
+  let configMtimeMs = 0;
+
+  const syncConfigMtime = () => {
+    try {
+      const st = fs.statSync(configPath);
+      configMtimeMs = st.mtimeMs || 0;
+    } catch (_) {
+      configMtimeMs = 0;
+    }
+  };
+  if (!hasInjectedConfig) {
+    syncConfigMtime();
+  }
+
+  const refreshConfigIfDiskChanged = () => {
+    if (hasInjectedConfig) return appConfig;
+    try {
+      const st = fs.statSync(configPath);
+      const nextMtime = st.mtimeMs || 0;
+      if (nextMtime > 0 && nextMtime !== configMtimeMs) {
+        appConfig = readConfig(runtimeEnv, { configPath });
+        configMtimeMs = nextMtime;
+        app.locals.config = appConfig;
+      }
+    } catch (_) {
+      // config.json may not exist yet on first run
+    }
+    return appConfig;
+  };
+
+  const resolveRequestUiLang = (req) => {
+    refreshConfigIfDiskChanged();
+    const queryLang = tryParseExactUiLang(req?.query?.uiLang);
+    if (queryLang) return queryLang;
+    return normalizeUiLang(appConfig?.ui?.language || detectEnvUiLang(runtimeEnv));
+  };
 
   let db = options.db;
   if (!db) {
@@ -1073,12 +1117,13 @@ function createApp(options = {}) {
         return;
       }
 
+      const uiLang = resolveRequestUiLang(req);
       const { excerptHtml, plainText } = sanitizeReaderHtml(row.excerpt);
       const safeUrl = safeHttpUrl(row.url);
-      const title = String(row.title || row.domain || 'Fonte verificada');
+      const title = String(row.title || row.domain || t(uiLang, 'sources_verified_title_fallback'));
       const computedWords = plainText ? plainText.split(/\s+/).filter(Boolean).length : 0;
       const wordCount = Number(row.word_count || computedWords || 0);
-      const sandboxSrcdoc = buildReaderSandboxSrcdoc(excerptHtml, title);
+      const sandboxSrcdoc = buildReaderSandboxSrcdoc(excerptHtml, title, uiLang);
 
       res.json({
         ok: true,
@@ -1150,9 +1195,10 @@ function createApp(options = {}) {
         conversation = db.createConversation(rawQuestion);
       }
 
+      const uiLang = resolveRequestUiLang(req);
       const priorTurns = db.getPriorCompletedTurns(conversation.id);
       const selectedModel = sanitizeModelName(req.body?.model || parentTurn?.model || '');
-      const searchLang = normalizeSearchLang(req.body?.searchLang || parentTurn?.search_lang || appConfig?.ui?.language || 'pt-BR');
+      const searchLang = normalizeSearchLang(req.body?.searchLang || parentTurn?.search_lang || appConfig?.ui?.language || DEFAULT_UI_LANG);
       const focusMode = normalizeFocusMode(req.body?.focusMode || parentTurn?.focus_mode || appConfig?.ui?.defaultFocus || 'web', false);
       const searchScope = normalizeSearchScope(req.body?.searchScope || parentTurn?.search_scope || appConfig?.ui?.defaultScope || 'global');
       const llmConfig = resolveLlmConfig(env, selectedModel);
@@ -1183,7 +1229,7 @@ function createApp(options = {}) {
       const anchoredSource = {
         citationIndex: 1,
         url: safeHttpUrl(row.url),
-        title: String(row.title || row.domain || 'Fonte verificada'),
+        title: String(row.title || row.domain || t(uiLang, 'sources_verified_title_fallback')),
         domain: String(row.domain || ''),
         siteName: String(row.site_name || row.domain || ''),
         excerpt: wrappedExcerpt,
@@ -1199,6 +1245,7 @@ function createApp(options = {}) {
 
       const hydratedTurn = db.getTurn(newTurn.id);
       const turnHtml = renderTurnCard(hydratedTurn, {
+        uiLang,
         isLive: true,
         isPrimaryHeading: priorTurns.length === 0
       });
@@ -1206,8 +1253,8 @@ function createApp(options = {}) {
       const wantsHtml = Boolean(req.get('HX-Request')) && !String(req.get('Accept') || '').includes('application/json');
       if (wantsHtml) {
         const conversations = db.listConversations();
-        const sidebarOob = renderSidebarConversations(conversations, conversation.id, true);
-        const contextSlotOob = renderComposerContextSlot(conversation, true);
+        const sidebarOob = renderSidebarConversations(conversations, conversation.id, true, uiLang);
+        const contextSlotOob = renderComposerContextSlot(conversation, true, uiLang);
         res.setHeader('HX-Push-Url', `/c/${conversation.id}`);
         setHxTriggerHeader(res, {
           'deepevil:title': { title: `${conversation.title} — DeepEvil` },
@@ -1234,6 +1281,7 @@ function createApp(options = {}) {
     '/api/settings',
     asyncHandler(async (_req, res) => {
       res.setHeader('Cache-Control', 'no-store');
+      refreshConfigIfDiskChanged();
       const lightpandaStatus = getLightpandaStatusFn();
       const qdrantEnabled =
         typeof qdrant?.isEnabled === 'function'
@@ -1276,6 +1324,7 @@ function createApp(options = {}) {
 
       writeConfigAtomic(configPath, validation.nextConfig);
       appConfig = validation.nextConfig;
+      syncConfigMtime();
 
       // Aplica imediatamente em runtime vivo
       runtimeEnv.LIGHTPANDA_ENABLED = appConfig.extraction.lightpandaEnabled ? 'true' : 'false';
@@ -1508,20 +1557,26 @@ function createApp(options = {}) {
     })
   );
 
-  const buildPageEnvStatus = (models = []) => ({
-    ...getEnvStatus(env),
-    models,
-    config: appConfig,
-    desktopMode: Boolean(desktopAuth)
-  });
+  const buildPageEnvStatus = (models = [], uiLang = null) => {
+    refreshConfigIfDiskChanged();
+    const resolvedUiLang = normalizeUiLang(uiLang || appConfig?.ui?.language || detectEnvUiLang(runtimeEnv));
+    return {
+      ...getEnvStatus(env),
+      models,
+      config: appConfig,
+      uiLang: resolvedUiLang,
+      desktopMode: Boolean(desktopAuth)
+    };
+  };
 
   // Página inicial
   app.get(
     '/',
-    asyncHandler(async (_req, res) => {
+    asyncHandler(async (req, res) => {
+      const uiLang = resolveRequestUiLang(req);
       const conversations = db.listConversations();
       const models = await listModelsFn({ env }).catch(() => []);
-      const envStatus = buildPageEnvStatus(models);
+      const envStatus = buildPageEnvStatus(models, uiLang);
       res.type('html').send(
         renderFullPage({
           conversations,
@@ -1536,13 +1591,14 @@ function createApp(options = {}) {
   app.get(
     '/new',
     asyncHandler(async (req, res) => {
+      const uiLang = resolveRequestUiLang(req);
       const conversations = db.listConversations();
       const models = await listModelsFn({ env }).catch(() => []);
-      const envStatus = buildPageEnvStatus(models);
+      const envStatus = buildPageEnvStatus(models, uiLang);
 
       if (req.get('HX-Request')) {
         const mainHtml = renderMainStage(null, envStatus);
-        const sidebarOob = renderSidebarConversations(conversations, null, true);
+        const sidebarOob = renderSidebarConversations(conversations, null, true, uiLang);
         setHxTriggerHeader(res, { 'deepevil:title': { title: 'DeepEvil' } });
         res.type('html').send(`${mainHtml}\n${sidebarOob}`);
         return;
@@ -1554,11 +1610,12 @@ function createApp(options = {}) {
 
   // Carregar conversa existente (página inteira ou fragmento htmx)
   const handleLoadConversation = asyncHandler(async (req, res) => {
+    const uiLang = resolveRequestUiLang(req);
     const convId = parsePositiveInt(req.params.id, null);
     const activeConversation = convId ? db.getConversationWithTurns(convId) : null;
     const conversations = db.listConversations();
     const models = await listModelsFn({ env }).catch(() => []);
-    const envStatus = buildPageEnvStatus(models);
+    const envStatus = buildPageEnvStatus(models, uiLang);
 
     if (!activeConversation) {
       if (req.get('HX-Request')) {
@@ -1572,7 +1629,7 @@ function createApp(options = {}) {
 
     if (req.get('HX-Request')) {
       const mainHtml = renderMainStage(activeConversation, envStatus);
-      const sidebarOob = renderSidebarConversations(conversations, activeConversation.id, true);
+      const sidebarOob = renderSidebarConversations(conversations, activeConversation.id, true, uiLang);
       setHxTriggerHeader(res, { 'deepevil:title': { title: `${activeConversation.title} — DeepEvil` } });
       res.type('html').send(`${mainHtml}\n${sidebarOob}`);
       return;
@@ -1594,6 +1651,7 @@ function createApp(options = {}) {
   app.delete(
     '/conversations/:id',
     asyncHandler(async (req, res) => {
+      const uiLang = resolveRequestUiLang(req);
       const convId = parsePositiveInt(req.params.id, null);
       if (!convId) {
         res.status(400).json({ ok: false, error: 'ID de conversa inválido.' });
@@ -1617,11 +1675,11 @@ function createApp(options = {}) {
       const conversations = db.listConversations();
       const deletedActive = activeConvId !== null && activeConvId === convId;
       const nextActiveId = deletedActive ? null : activeConvId;
-      const sidebarHtml = renderSidebarConversations(conversations, nextActiveId, false);
+      const sidebarHtml = renderSidebarConversations(conversations, nextActiveId, false, uiLang);
 
       if (deletedActive && req.get('HX-Request')) {
         const models = await listModelsFn({ env }).catch(() => []);
-        const envStatus = buildPageEnvStatus(models);
+        const envStatus = buildPageEnvStatus(models, uiLang);
         const mainStageOob = `<main id="main-stage" class="app-main" tabindex="-1" hx-swap-oob="innerHTML">${renderMainStage(null, envStatus)}</main>`;
         res.setHeader('HX-Push-Url', '/');
         setHxTriggerHeader(res, { 'deepevil:title': { title: 'DeepEvil' } });
@@ -1633,13 +1691,13 @@ function createApp(options = {}) {
     })
   );
 
-  const buildTranslatedHtml = (turn, translatedMd, languageLabel, modelName, isCached = false) => {
-    const renderedBody = renderAnswerMarkdownWithFootnotes(translatedMd, turn.id, turn.sources || []);
+  const buildTranslatedHtml = (turn, translatedMd, languageLabel, modelName, isCached = false, uiLang = DEFAULT_UI_LANG) => {
+    const renderedBody = renderAnswerMarkdownWithFootnotes(translatedMd, turn.id, turn.sources || [], { uiLang });
     const cacheTag = isCached ? ' <span class="g-green">[cache 0ms]</span>' : '';
     const badgeHtml = `
       <div class="translated-banner" role="status">
         <span class="g-yellow">●</span>
-        <span>Traduzido para <strong>${escapeHtml(languageLabel)}</strong>${cacheTag}</span>
+        <span>${escapeHtml(t(uiLang, 'translated_banner_to'))} <strong>${escapeHtml(languageLabel)}</strong>${cacheTag}</span>
         <span class="meta-sep" aria-hidden="true">·</span>
         <code>${escapeHtml(modelName || 'local')}</code>
       </div>
@@ -1681,6 +1739,7 @@ function createApp(options = {}) {
       const selectedModel = sanitizeModelName(req.body?.model || turn.model || '');
       const languageLabel = SUPPORTED_TRANSLATION_LANGUAGES[targetLang];
 
+      const uiLang = resolveRequestUiLang(req);
       const cached =
         !req.body?.force && typeof db.getTurnTranslation === 'function'
           ? db.getTurnTranslation(turn.id, targetLang)
@@ -1692,7 +1751,8 @@ function createApp(options = {}) {
           cached.translated_markdown,
           languageLabel,
           cached.model || selectedModel,
-          true
+          true,
+          uiLang
         );
         res.json({
           ok: true,
@@ -1730,7 +1790,8 @@ function createApp(options = {}) {
           result.text,
           result.languageLabel || languageLabel,
           result.model || selectedModel,
-          false
+          false,
+          uiLang
         );
 
         res.json({
@@ -1792,6 +1853,7 @@ function createApp(options = {}) {
         return;
       }
 
+      const uiLang = resolveRequestUiLang(req);
       const cached =
         typeof db.getTurnTranslation === 'function' ? db.getTurnTranslation(turn.id, targetLang) : null;
 
@@ -1799,7 +1861,7 @@ function createApp(options = {}) {
         writeSseEvent(
           res,
           'answer',
-          buildTranslatedHtml(turn, cached.translated_markdown, languageLabel, cached.model || selectedModel, true)
+          buildTranslatedHtml(turn, cached.translated_markdown, languageLabel, cached.model || selectedModel, true, uiLang)
         );
         writeSseEvent(res, 'done', JSON.stringify({ cached: true, durationMs: 0, targetLang }));
         res.end();
@@ -1823,7 +1885,7 @@ function createApp(options = {}) {
         writeSseEvent(
           res,
           'answer',
-          buildTranslatedHtml(turn, sanitizedAccumulated, languageLabel, llmConfig.model, false)
+          buildTranslatedHtml(turn, sanitizedAccumulated, languageLabel, llmConfig.model, false, uiLang)
         );
       }, throttleMs);
 
@@ -1870,7 +1932,8 @@ function createApp(options = {}) {
             result.text,
             result.languageLabel || languageLabel,
             result.model || llmConfig.model,
-            false
+            false,
+            uiLang
           )
         );
         writeSseEvent(
@@ -1914,26 +1977,27 @@ function createApp(options = {}) {
       return;
     }
 
+    const exportLang = reqLang || resolveRequestUiLang(req);
     const cachedTranslation =
       reqLang && typeof db.getTurnTranslation === 'function'
         ? db.getTurnTranslation(turn.id, reqLang)
         : null;
 
-    const bodyMarkdown = cachedTranslation?.translated_markdown || turn.answer_markdown || '*(Sem resposta gerada)*';
+    const bodyMarkdown = cachedTranslation?.translated_markdown || turn.answer_markdown || t(exportLang, 'export_no_answer');
     const sources = Array.isArray(turn.sources) ? turn.sources : [];
     const footnotesBlock =
       sources.length > 0
         ? [
             '',
             '---',
-            '## Fontes Verificadas (SERP // Readability)',
+            `## ${t(exportLang, 'export_verified_sources')}`,
             '',
             ...sources.map((s, idx) => {
               const cIdx = s.citation_index || s.citationIndex || idx + 1;
               const safeUrl = safeMarkdownUrl(s.url);
-              const safeTitle = escapeMarkdownLinkText(s.title || s.domain || 'Fonte');
+              const safeTitle = escapeMarkdownLinkText(s.title || s.domain || t(exportLang, 'reader_default_domain'));
               const safeDomain = String(s.domain || '').replace(/[\r\n`]+/g, ' ').trim();
-              return `- **[${cIdx}] [${safeTitle}](${safeUrl})** — \`${safeDomain}\` (${s.word_count || s.wordCount || 0} palavras)`;
+              return `- **[${cIdx}] [${safeTitle}](${safeUrl})** — \`${safeDomain}\` (${s.word_count || s.wordCount || 0} ${t(exportLang, 'export_words')})`;
             })
           ].join('\n')
         : '';
@@ -1945,7 +2009,7 @@ function createApp(options = {}) {
     const doc = [
       `# ${safeQuestionHeading}`,
       '',
-      `> **DeepEvil Intelligence Report** · Turno \`#${turn.id}\` · Engine: \`${safeModelMeta}\` · Dork: \`${safeDorkMeta}\`${cachedTranslation ? ` · Traduzido (\`${reqLang}\`)` : ''}`,
+      `> **DeepEvil Intelligence Report** · ${t(exportLang, 'export_turn')} \`#${turn.id}\` · Engine: \`${safeModelMeta}\` · Dork: \`${safeDorkMeta}\`${cachedTranslation ? ` · ${t(exportLang, 'export_translated')} (\`${reqLang}\`)` : ''}`,
       '',
       bodyMarkdown,
       footnotesBlock,
@@ -1961,23 +2025,24 @@ function createApp(options = {}) {
   app.post(
     '/ask',
     asyncHandler(async (req, res) => {
+      const uiLang = resolveRequestUiLang(req);
       const rawQuestion = String(req.body?.question || '').trim();
       const rawConvId = String(req.body?.conversationId || '').trim();
       const selectedModel = sanitizeModelName(req.body?.model || '');
       const focusMode = normalizeFocusMode(req.body?.focusMode || 'web', false);
       const searchScope = normalizeSearchScope(req.body?.searchScope || 'global');
-      const searchLang = normalizeSearchLang(req.body?.searchLang || 'pt-BR');
+      const searchLang = normalizeSearchLang(req.body?.searchLang || appConfig?.ui?.language || DEFAULT_UI_LANG);
 
       if (!rawQuestion) {
         res.status(400).type('html').send(
-          '<div class="turn-error-box" role="alert">Por favor, digite uma pergunta válida.</div>'
+          `<div class="turn-error-box" role="alert">${escapeHtml(t(uiLang, 'err_ask_empty'))}</div>`
         );
         return;
       }
 
       if (rawQuestion.length > MAX_QUESTION_LENGTH) {
         res.status(400).type('html').send(
-          `<div class="turn-error-box" role="alert">A pergunta excede o limite máximo de ${MAX_QUESTION_LENGTH} caracteres.</div>`
+          `<div class="turn-error-box" role="alert">${escapeHtml(t(uiLang, 'err_ask_too_long', { max: MAX_QUESTION_LENGTH }))}</div>`
         );
         return;
       }
@@ -2006,11 +2071,12 @@ function createApp(options = {}) {
 
       const conversations = db.listConversations();
       const turnHtml = renderTurnCard(turn, {
+        uiLang,
         isLive: true,
         isPrimaryHeading: priorTurns.length === 0
       });
-      const sidebarOob = renderSidebarConversations(conversations, conversation.id, true);
-      const contextSlotOob = renderComposerContextSlot(conversation, true);
+      const sidebarOob = renderSidebarConversations(conversations, conversation.id, true, uiLang);
+      const contextSlotOob = renderComposerContextSlot(conversation, true, uiLang);
       const removeHeroOob = '<div id="empty-hero" hx-swap-oob="delete"></div>';
       const removeSuggestionsOob = '<div id="hero-suggestions" hx-swap-oob="delete"></div>';
 
@@ -2106,6 +2172,7 @@ function createApp(options = {}) {
   app.get(
     '/stream/:turnId',
     asyncHandler(async (req, res) => {
+      const uiLang = resolveRequestUiLang(req);
       const turnId = parsePositiveInt(req.params.turnId, null);
       const turn = turnId ? db.getTurn(turnId) : null;
 
@@ -2118,7 +2185,7 @@ function createApp(options = {}) {
       }
 
       if (!turn) {
-        writeSseEvent(res, 'status', renderPipelineStatusBadge('error', { errorMessage: 'Turno não encontrado.' }));
+        writeSseEvent(res, 'status', renderPipelineStatusBadge('error', { uiLang, errorMessage: t(uiLang, 'err_turn_not_found') }));
         writeSseEvent(res, 'done', 'closed');
         res.end();
         return;
@@ -2130,6 +2197,7 @@ function createApp(options = {}) {
           res,
           'status',
           renderPipelineStatusBadge(turn.status, {
+            uiLang,
             turnId: turn.id,
             searchQuery: turn.search_query,
             attemptedCount: turn.attempted_urls_count,
@@ -2141,6 +2209,7 @@ function createApp(options = {}) {
           })
         );
         const consolidatedSourcesHtml = renderTurnSourcesFootnotes(turn.id, turn.sources || [], {
+          uiLang,
           status: turn.status,
           question: turn.question,
           answerMarkdown: turn.answer_markdown
@@ -2153,7 +2222,7 @@ function createApp(options = {}) {
         writeSseEvent(
           res,
           'answer',
-          renderAnswerMarkdownWithFootnotes(turn.answer_markdown, turn.id, turn.sources || [])
+          renderAnswerMarkdownWithFootnotes(turn.answer_markdown, turn.id, turn.sources || [], { uiLang })
         );
         writeSseEvent(res, 'done', 'closed');
         res.end();
@@ -2263,6 +2332,7 @@ function createApp(options = {}) {
           broadcastSse(
             'status',
             renderPipelineStatusBadge('searching', {
+              uiLang,
               turnId: turn.id,
               searchQuery: turn.search_query
             })
@@ -2278,7 +2348,7 @@ function createApp(options = {}) {
               env,
               focusMode: turn.focus_mode || 'web',
               searchScope: turn.search_scope || 'global',
-              searchLang: turn.search_lang || 'pt-BR',
+              searchLang: turn.search_lang || DEFAULT_UI_LANG,
               signal: abortController.signal
             }),
             hybridPromise
@@ -2300,6 +2370,7 @@ function createApp(options = {}) {
           broadcastSse(
             'status',
             renderPipelineStatusBadge('extracting', {
+              uiLang,
               turnId: turn.id,
               attemptedCount: searchResults.length
             })
@@ -2359,7 +2430,7 @@ function createApp(options = {}) {
           // Traduz automaticamente os assuntos/headlines das fontes internacionais
           // EM PARALELO com o prefill da LLM (elimina 1.5s-3.0s de espera bloqueante antes do 1º token)
           if (extractFn === extractTopSources && indexedSources.length > 0) {
-            localizeSourceHeadlines(indexedSources, turn.search_lang || 'pt-BR', {
+            localizeSourceHeadlines(indexedSources, turn.search_lang || DEFAULT_UI_LANG, {
               signal: abortController.signal
             })
               .then((localized) => {
@@ -2370,6 +2441,7 @@ function createApp(options = {}) {
                   'sources',
                   stripActionToolbar(
                     renderTurnSourcesFootnotes(turn.id, validSources, {
+                      uiLang,
                       status: 'streaming',
                       question: turn.question
                     })
@@ -2384,15 +2456,16 @@ function createApp(options = {}) {
         broadcastSse(
           'sources',
           stripActionToolbar(
-            renderTurnSourcesFootnotes(turn.id, validSources, { status: 'streaming', question: turn.question })
+            renderTurnSourcesFootnotes(turn.id, validSources, { uiLang, status: 'streaming', question: turn.question })
           )
         );
-        broadcastSse('answer', renderAnswerMarkdownWithFootnotes('', turn.id, validSources));
+        broadcastSse('answer', renderAnswerMarkdownWithFootnotes('', turn.id, validSources, { uiLang }));
 
         const llmConfig = resolveLlmConfig(env, turn.model);
         broadcastSse(
           'status',
           renderPipelineStatusBadge('streaming', {
+            uiLang,
             turnId: turn.id,
             provider: llmConfig.provider,
             model: llmConfig.model,
@@ -2404,7 +2477,7 @@ function createApp(options = {}) {
         const priorTurns = db.getPriorCompletedTurns(turn.conversation_id, turn.id);
         answerBatcher = createFrameBatcher((sanitizedText) => {
           if (!isCurrentGeneration()) return;
-          const renderedHtml = renderAnswerMarkdownWithFootnotes(sanitizedText, turn.id, validSources);
+          const renderedHtml = renderAnswerMarkdownWithFootnotes(sanitizedText, turn.id, validSources, { uiLang });
           broadcastSse('answer', renderedHtml);
         }, throttleMs);
 
@@ -2414,7 +2487,7 @@ function createApp(options = {}) {
           priorTurns,
           env,
           selectedModel: turn.model || llmConfig.model,
-          searchLang: turn.search_lang || 'pt-BR',
+          searchLang: turn.search_lang || DEFAULT_UI_LANG,
           focusMode: turn.focus_mode || 'web',
           intent: searchPlan?.intent,
           signal: abortController.signal,
@@ -2433,7 +2506,7 @@ function createApp(options = {}) {
         }
 
         const finalMarkdown = llmResult.aborted
-          ? `${String(llmResult.text || '').trim()}\n\n*(Geração interrompida pelo operador)*`.trim()
+          ? `${String(llmResult.text || '').trim()}\n\n${t(uiLang, 'turn_stopped_note')}`.trim()
           : llmResult.text;
 
         const groundingReport =
@@ -2462,11 +2535,12 @@ function createApp(options = {}) {
         // Emite os eventos finais consolidados (com actionToolbarHtml agora que status === 'completed') e encerra o SSE
         broadcastSse(
           'answer',
-          renderAnswerMarkdownWithFootnotes(completedTurn.answer_markdown, turn.id, validSources)
+          renderAnswerMarkdownWithFootnotes(completedTurn.answer_markdown, turn.id, validSources, { uiLang })
         );
         broadcastSse(
           'sources',
           renderTurnSourcesFootnotes(turn.id, validSources, {
+            uiLang,
             status: 'completed',
             question: turn.question,
             answerMarkdown: completedTurn.answer_markdown
@@ -2475,6 +2549,7 @@ function createApp(options = {}) {
         broadcastSse(
           'status',
           renderPipelineStatusBadge('completed', {
+            uiLang,
             turnId: turn.id,
             attemptedCount: completedTurn.attempted_urls_count,
             extractedCount: completedTurn.extracted_sources_count,
@@ -2516,16 +2591,17 @@ function createApp(options = {}) {
 
         broadcastSse(
           'status',
-          renderPipelineStatusBadge('error', { turnId: turn.id, errorMessage: safeErr.message })
+          renderPipelineStatusBadge('error', { uiLang, turnId: turn.id, errorMessage: safeErr.message })
         );
         broadcastSse(
           'answer',
-          `<div class="turn-error-box" role="alert" data-error-code="${escapeHtml(safeErr.code)}"><strong>Falha ao gerar resposta:</strong> ${escapeHtml(safeErr.message)}</div>`
+          `<div class="turn-error-box" role="alert" data-error-code="${escapeHtml(safeErr.code)}"><strong>${escapeHtml(t(uiLang, 'err_gen_failed'))}</strong> ${escapeHtml(safeErr.message)}</div>`
         );
         const failedTurn = db.getTurn(turn.id);
         broadcastSse(
           'sources',
           renderTurnSourcesFootnotes(turn.id, failedTurn?.sources || [], {
+            uiLang,
             status: 'error',
             question: turn.question
           })
@@ -2626,16 +2702,16 @@ function startServer(options = {}) {
 
   const server = app.listen(port, host, () => {
     const actualPort = server.address()?.port || port;
-    console.log(`DeepEvil v2.0 rodando exclusivamente em http://${host}:${actualPort} (localhost:${actualPort})`);
+    console.log(`DeepEvil v2.0 listening on http://${host}:${actualPort} (localhost:${actualPort})`);
   });
 
   server.on('error', (err) => {
     if (err.code === 'EADDRINUSE' && host === '127.0.0.1') {
       console.error(
-        `Porta ${port} já está ocupada em 127.0.0.1. Feche o processo que utiliza a porta ${port} ou defina PORT no .env.`
+        `Port ${port} is already in use on 127.0.0.1. Stop the conflicting process or configure PORT in .env.`
       );
     } else {
-      console.error('Erro ao iniciar servidor:', err);
+      console.error('Failed to start server:', err);
     }
     process.exit(1);
   });
@@ -2644,7 +2720,7 @@ function startServer(options = {}) {
   const gracefulShutdown = (signal) => {
     if (shuttingDown) return;
     shuttingDown = true;
-    console.log(`[DeepEvil] Sinal ${signal} recebido. Abortando streams ativos e encerrando servidor...`);
+    console.log(`[DeepEvil] Received ${signal}. Aborting active streams and shutting down...`);
 
     try {
       if (typeof app.locals.abortActiveStreams === 'function') {
