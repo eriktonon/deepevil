@@ -271,7 +271,7 @@ test('GitHub Actions CI enforces least-privilege permissions, 40-char SHA pinnin
   assert.match(gh, /cargo audit[^\n]*--deny warnings/);
   assert.match(gh, /ubuntu-22\.04/);
   assert.match(gh, /windows-latest/);
-  assert.match(gh, /macos-14/);
+  assert.match(gh, /macos-15/);
   assert.match(gh, /\.AppImage/);
   assert.match(gh, /bundles:\s*deb/);
   assert.match(gh, /bundles:\s*msi/);

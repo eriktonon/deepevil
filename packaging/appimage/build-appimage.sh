@@ -304,8 +304,8 @@ build_and_verify_appimage() {
   mkdir -p "$(dirname -- "${OUTPUT_PATH}")"
   rm -f "${OUTPUT_PATH}" "${OUTPUT_PATH}.sha256"
 
-  log "Packaging SquashFS AppImage via ${tool} (xz compression)..."
-  ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "${tool}" --comp xz "${APPDIR}" "${OUTPUT_PATH}"
+  log "Packaging SquashFS AppImage via ${tool} (zstd compression)..."
+  ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "${tool}" --comp zstd "${APPDIR}" "${OUTPUT_PATH}"
   chmod 0755 "${OUTPUT_PATH}"
 
   local final_bytes
