@@ -1,0 +1,120 @@
+# Maintainer: Erik Tonon <eriktonon@users.noreply.github.com>
+# DeepEvil v2.0 — Arch Linux / Preceptor OS Package (AD-7, AD-8, STORY-05)
+
+pkgname=deepevil
+pkgver=2.0.0
+pkgrel=1
+pkgdesc='DeepEvil v2.0 — Sovereign Installable AI Research Engine & Desktop App'
+arch=('x86_64')
+url='https://github.com/eriktonon/deepevil'
+license=('Apache-2.0')
+depends=(
+  'nodejs>=22.5'
+  'webkit2gtk-4.1'
+  'gtk3'
+  'libsoup3'
+)
+optdepends=(
+  'llama.cpp: local GPU/CPU llama-server runtime'
+  'ggml-cuda: native CUDA GPU acceleration for system llama-server (NVIDIA)'
+  'ggml-vulkan: native Vulkan GPU acceleration for system llama-server (NVIDIA/AMD/Intel)'
+)
+makedepends=(
+  'rust'
+  'cargo'
+  'npm'
+  'pkgconf'
+)
+options=('!lto')
+source=(
+  "${pkgname}-${pkgver}.tar.gz::https://github.com/eriktonon/${pkgname}/archive/refs/tags/v${pkgver}.tar.gz"
+  'deepevil-desktop.desktop'
+  'deepevil-server.service'
+)
+# Release supply-chain policy (AD-8): NEVER use 'SKIP' in sha256sums.
+# The tarball digest below fails closed until refreshed with `updpkgsums` on the v2.0.0 release tag.
+# For local checkout builds prior to tagging:
+#   git archive --format=tar.gz --prefix=deepevil-2.0.0/ -o packaging/arch/deepevil-2.0.0.tar.gz HEAD
+#   (cd packaging/arch && updpkgsums && makepkg -s)
+sha256sums=(
+  '0000000000000000000000000000000000000000000000000000000000000000'
+  'd9e0432f14ae46e5942d55afd9c1b1ba9f6426240b391b8a7b22cb533d19057e'
+  'd4a6806a49a9d0ac982e13bf42e5b1e572d99652ce2af82c3f2de105935cd878'
+)
+
+build() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+
+  # Zero-ABI production install (no lifecycle scripts, no C++ toolchain)
+  npm ci --omit=dev --ignore-scripts
+
+  # Build Tauri v2 desktop supervisor in locked release mode
+  cd "${srcdir}/${pkgname}-${pkgver}/src-tauri"
+  export CARGO_TARGET_DIR="${srcdir}/${pkgname}-${pkgver}/src-tauri/target"
+  cargo build --release --locked
+}
+
+check() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+  node --check bin/deepevil-server.js
+  node --check src/server.js
+}
+
+package() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+
+  local app_root="${pkgdir}/usr/lib/${pkgname}"
+  install -dm755 "${app_root}"
+  install -dm755 "${app_root}/bin" "${app_root}/public" "${app_root}/public/vendor"
+
+  # Explicit runtime allowlist — excludes .env, data/, tests/, public/screenshots/, .pe-agents-ibm/, .git
+  install -Dm644 package.json "${app_root}/package.json"
+  install -Dm644 package-lock.json "${app_root}/package-lock.json"
+  install -Dm644 .env.example "${app_root}/.env.example"
+  install -Dm644 LICENSE "${app_root}/LICENSE"
+  install -Dm755 bin/deepevil-server.js "${app_root}/bin/deepevil-server.js"
+
+  cp -a catalog "${app_root}/catalog"
+  cp -a src "${app_root}/src"
+  cp -a node_modules "${app_root}/node_modules"
+
+  install -Dm644 public/app.js "${app_root}/public/app.js"
+  install -Dm644 public/desktop-bridge.js "${app_root}/public/desktop-bridge.js"
+  install -Dm644 public/styles.css "${app_root}/public/styles.css"
+  install -Dm644 public/favicon.svg "${app_root}/public/favicon.svg"
+  cp -a public/vendor/. "${app_root}/public/vendor/"
+
+  # Normalize read-only tree permissions (root:root enforced by makepkg fakeroot)
+  find "${app_root}" -type d -exec chmod 0755 {} +
+  find "${app_root}" -type f -exec chmod 0644 {} +
+  chmod 0755 "${app_root}/bin/deepevil-server.js"
+
+  # Defensive packaging hygiene assertions
+  if find "${app_root}" \( -name '.env' -o -name '.env.local' -o -name '*.gguf' -o -name '*.sqlite*' -o -name 'better-sqlite3' \) | grep -q .; then
+    echo "ERROR: Forbidden runtime artifact detected inside ${app_root}" >&2
+    return 1
+  fi
+
+  # Desktop binary & daemon entrypoint (preserves crates/deepevil-sdk CLI namespace without collision)
+  install -Dm755 src-tauri/target/release/deepevil-desktop "${pkgdir}/usr/bin/deepevil-desktop"
+  install -dm755 "${pkgdir}/usr/bin"
+  cat <<'EOF' > "${pkgdir}/usr/bin/deepevil-server"
+#!/usr/bin/env sh
+exec /usr/bin/node /usr/lib/deepevil/bin/deepevil-server.js "$@"
+EOF
+  chmod 0755 "${pkgdir}/usr/bin/deepevil-server"
+
+  # systemd --user service & Freedesktop desktop entry
+  install -Dm644 "${srcdir}/deepevil-server.service" "${pkgdir}/usr/lib/systemd/user/deepevil-server.service"
+  install -Dm644 "${srcdir}/deepevil-desktop.desktop" "${pkgdir}/usr/share/applications/deepevil-desktop.desktop"
+
+  # Hicolor icons (SVG + PNG sizes)
+  install -Dm644 public/favicon.svg "${pkgdir}/usr/share/icons/hicolor/scalable/apps/deepevil-desktop.svg"
+  install -Dm644 src-tauri/icons/32x32.png "${pkgdir}/usr/share/icons/hicolor/32x32/apps/deepevil-desktop.png"
+  install -Dm644 src-tauri/icons/128x128.png "${pkgdir}/usr/share/icons/hicolor/128x128/apps/deepevil-desktop.png"
+  install -Dm644 src-tauri/icons/128x128@2x.png "${pkgdir}/usr/share/icons/hicolor/256x256/apps/deepevil-desktop.png"
+  install -Dm644 src-tauri/icons/icon.png "${pkgdir}/usr/share/icons/hicolor/512x512/apps/deepevil-desktop.png"
+
+  # License
+  install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

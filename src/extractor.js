@@ -12,9 +12,11 @@ const { Readability } = require('@mozilla/readability');
 const {
   assertSafeOutboundUrl,
   createSafeHttpDispatcher,
-  isPrivateOrReservedIp
+  isPrivateOrReservedIp,
+  isForbiddenHostname
 } = require('./security');
 const { tokenizeText } = require('./search/reranker');
+const { detectSpaShell, extractWithLightpanda } = require('./lightpanda');
 
 const DEFAULT_TIMEOUT_MS = 5200;
 const DEFAULT_MAX_CHARS = 5500;
@@ -24,19 +26,28 @@ const MIN_READABLE_CHARS = 80;
 const MIN_SNIPPET_FALLBACK_CHARS = 90;
 const MAX_REDIRECT_HOPS = 3;
 
-const FORBIDDEN_HOSTNAMES_LOCAL = new Set([
-  'localhost',
-  'localhost.localdomain',
-  'ip6-localhost',
-  'ip6-loopback',
-  'host.docker.internal',
-  'gateway.docker.internal',
-  'metadata.google.internal',
-  'metadata',
-  'instance-data'
-]);
+const CHALLENGE_TITLE_RE =
+  /^(client\s+challenge|just\s+a\s+moment|attention\s+required|access\s+denied|security\s+check|ddos-guard|verifying\s+you\s+are\s+human|robot\s+or\s+human|are\s+you\s+a\s+human|one\s+more\s+step)/i;
+const CHALLENGE_BODY_RE =
+  /(?:cf-turnstile|challenges\.cloudflare\.com|cdn-cgi\/challenge-platform|h-captcha|hcaptcha\.com\/1\/api|g-recaptcha|www\.google\.com\/recaptcha|ddos-guard|verify\s+you\s+are\s+human|checking\s+if\s+the\s+site\s+connection\s+is\s+secure|enable\s+javascript\s+and\s+cookies\s+to\s+continue|px-captcha|arkoselabs|captcha-delivery)/i;
 
-const FORBIDDEN_SUFFIXES_LOCAL = ['.localhost', '.local', '.internal', '.localdomain'];
+/**
+ * Diferencia páginas protegidas por anti-bot/CAPTCHA/Turnstile/403/429 (onde o Tier-2
+ * Lightpanda JAMAIS pode ser acionado) de shells SPA JS legítimos (AD-5).
+ */
+function isChallengeBlockedResponse(statusCode, title = '', bodyText = '', html = '') {
+  if (statusCode === 403 || statusCode === 429) {
+    return true;
+  }
+  const cleanTitle = String(title || '').trim();
+  if (cleanTitle && CHALLENGE_TITLE_RE.test(cleanTitle)) {
+    return true;
+  }
+  if (CHALLENGE_BODY_RE.test(String(bodyText || '')) || CHALLENGE_BODY_RE.test(String(html || ''))) {
+    return true;
+  }
+  return false;
+}
 
 // Dispatcher seguro dedicado com TLS estrito (rejectUnauthorized: true) + anti-DNS Rebinding
 const safeExtractorDispatcher = createSafeHttpDispatcher({
@@ -89,10 +100,7 @@ async function validateOutboundTarget(rawUrl, { isRealNetwork = true, allowPriva
     throw createSsrfError('Hostname vazio.');
   }
 
-  if (
-    FORBIDDEN_HOSTNAMES_LOCAL.has(hostname) ||
-    FORBIDDEN_SUFFIXES_LOCAL.some((s) => hostname.endsWith(s))
-  ) {
+  if (isForbiddenHostname(hostname)) {
     throw createSsrfError(`Hostname interno/reservado bloqueado: ${hostname}`);
   }
 
@@ -458,7 +466,7 @@ async function extractReadablePage(targetUrl, fallbackTitle = '', options = {}) 
         });
         const readmeRes = await httpRequest(safeReadmeUrl, {
           method: 'GET',
-          headers: { 'User-Agent': 'DeepEvil/1.0 (Global Research Engine)' },
+          headers: { 'User-Agent': 'DeepEvil/2.0 (Sovereign Research Engine)' },
           headersTimeout: timeoutMs,
           bodyTimeout: timeoutMs,
           signal: controller.signal,
@@ -533,7 +541,53 @@ async function extractReadablePage(targetUrl, fallbackTitle = '', options = {}) 
       break;
     }
 
+    const emitMetric = (event, extra = {}) => {
+      if (typeof options.onMetric === 'function') {
+        try {
+          options.onMetric({ event, url: currentUrl, ...extra });
+        } catch (_) {}
+      }
+    };
+
+    const buildExtractedRecord = ({ finalUrl, rawText, articleContent, extractedCandidateTitle, extractedSiteName, extractedVia = 'readability' }) => {
+      const finalParsedUrl = new URL(finalUrl);
+      const domain = finalParsedUrl.hostname.replace(/^www\./i, '');
+      const excerpt = query && rawText.length > maxChars
+        ? selectQueryFocusedPassages(articleContent || rawText, query, maxChars, rawText)
+        : clipAtBoundary(rawText, maxChars);
+
+      const words = excerpt.split(/\s+/).filter(Boolean);
+      const poleMatch = String(fallbackTitle || '').match(/^(\[(?:🇺🇸|🇨🇳|🇩🇪|🇯🇵|🇰🇷|🇷🇺|🇧🇷|🌍)[^\]]+\])\s*/);
+      const yandexSuffixMatch = String(fallbackTitle || '').match(/(\s+—\s+Yandex(?:\s+Search|\s*\/\/\s*CyberLeninka)?)$/);
+      const cleanCandidate = String(extractedCandidateTitle || '').replace(/\s+/g, ' ').trim();
+      const rawExtractedTitle = (cleanCandidate.length >= 15 ? cleanCandidate : String(fallbackTitle || cleanCandidate || domain)).replace(/\s+/g, ' ').trim();
+      const baseTitle = poleMatch && !rawExtractedTitle.startsWith('[')
+        ? `${poleMatch[1]} ${rawExtractedTitle}`
+        : rawExtractedTitle;
+      const title = yandexSuffixMatch && !/Yandex/i.test(baseTitle)
+        ? `${baseTitle}${yandexSuffixMatch[1]}`
+        : baseTitle;
+      const siteName = String(extractedSiteName || domain).replace(/\s+/g, ' ').trim();
+
+      return {
+        url: finalUrl,
+        title: title || domain,
+        domain,
+        siteName: siteName || domain,
+        excerpt,
+        wordCount: words.length,
+        charCount: excerpt.length,
+        extractedVia
+      };
+    };
+
     if (!response || response.statusCode < 200 || response.statusCode >= 300) {
+      if (response && (response.statusCode === 403 || response.statusCode === 429)) {
+        emitMetric('tier2_challenge_skipped', {
+          challengeBlocked: true,
+          statusCode: response.statusCode
+        });
+      }
       if (response?.body && typeof response.body.dump === 'function') {
         await response.body.dump().catch(() => {});
       }
@@ -553,68 +607,120 @@ async function extractReadablePage(targetUrl, fallbackTitle = '', options = {}) 
     }
 
     const html = await readBodyWithLimit(response.body, MAX_HTML_BYTES, contentTypeHeader);
-    if (!html || html.trim().length < MIN_READABLE_CHARS) {
+    if (!html || !html.trim()) {
       return null;
     }
 
-    // URL canônica pós-redirect (nunca a URL original antes de 3xx!)
-    const finalParsedUrl = new URL(currentUrl);
-    const domain = finalParsedUrl.hostname.replace(/^www\./i, '');
+    const isPlainText = contentTypeHeader.toLowerCase().includes('text/plain');
+    let rawText = '';
+    let article = null;
+    let rawDocTitle = '';
 
-    const { document: doc } = parseHTML(html);
-    try {
-      Object.defineProperty(doc, 'baseURI', { value: currentUrl, configurable: true });
-    } catch (_) {}
-
-    doc.querySelectorAll('script, style, noscript, iframe, svg, canvas, form, nav, footer').forEach((el) => {
-      el.remove();
-    });
-
-    const reader = new Readability(doc);
-    const article = reader.parse();
-
-    let rawText = String(article?.textContent || '').replace(/\s+/g, ' ').trim();
-    if ((!rawText || rawText.length < MIN_READABLE_CHARS) && contentTypeHeader.toLowerCase().includes('text/plain')) {
+    if (isPlainText) {
       rawText = String(html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    } else {
+      const { document: doc } = parseHTML(html);
+      try {
+        Object.defineProperty(doc, 'baseURI', { value: currentUrl, configurable: true });
+      } catch (_) {}
+
+      rawDocTitle = String(doc.title || '').trim();
+      doc.querySelectorAll('script, style, noscript, iframe, svg, canvas, form, nav, footer').forEach((el) => {
+        el.remove();
+      });
+
+      const reader = new Readability(doc);
+      article = reader.parse();
+      rawText = String(article?.textContent || '').replace(/\s+/g, ' ').trim();
     }
-    if (!rawText || rawText.length < MIN_READABLE_CHARS) {
+
+    const articleTitleCheck = String(article?.title || rawDocTitle || '').trim();
+    const challengeBlocked = isChallengeBlockedResponse(
+      response.statusCode,
+      articleTitleCheck,
+      rawText,
+      html
+    );
+
+    if (challengeBlocked) {
+      // Sentinela Anti-CAPTCHA (AD-5): JAMAIS acionar Lightpanda em páginas com desafio anti-bot
+      emitMetric('tier2_challenge_skipped', { challengeBlocked: true });
       return null;
     }
 
-    const articleTitleCheck = String(article?.title || doc.title || '').trim();
-    if (
-      /^(client\s+challenge|just\s+a\s+moment|attention\s+required|access\s+denied|security\s+check|ddos-guard|verifying\s+you\s+are\s+human)/i.test(articleTitleCheck) ||
-      /\b(enable\s+javascript\s+and\s+cookies\s+to\s+continue|checking\s+if\s+the\s+site\s+connection\s+is\s+secure)\b/i.test(rawText)
-    ) {
-      return null;
+    const spaShellDetected = !isPlainText && detectSpaShell(html, rawText);
+    const tier1Sufficient = rawText.length >= MIN_READABLE_CHARS && !spaShellDetected;
+
+    if (tier1Sufficient) {
+      emitMetric('tier1_ok');
+      return buildExtractedRecord({
+        finalUrl: currentUrl,
+        rawText,
+        articleContent: article?.content || rawText,
+        extractedCandidateTitle: article?.title || '',
+        extractedSiteName: article?.siteName || '',
+        extractedVia: 'readability'
+      });
     }
 
-    const excerpt = query && rawText.length > maxChars
-      ? selectQueryFocusedPassages(article?.content || rawText, query, maxChars, rawText)
-      : clipAtBoundary(rawText, maxChars);
+    // Tier-2 sob demanda via Lightpanda somente para SPA shells ou HTML insuficiente sem anti-bot
+    if (spaShellDetected && options.disableTier2 !== true) {
+      const tier2ExtractFn = options.lightpandaExtractFn || extractWithLightpanda;
+      const tier2Result = await tier2ExtractFn(currentUrl, {
+        env: options.env || process.env,
+        egressProxyUrl: options.egressProxyUrl,
+        binaryPath: options.lightpandaBinaryPath,
+        spawnFn: options.lightpandaSpawnFn,
+        lookupFn: options.lookupFn,
+        timeoutMs: options.lightpandaTimeoutMs,
+        semaphore: options.lightpandaSemaphore,
+        signal: controller.signal
+      });
 
-    const words = excerpt.split(/\s+/).filter(Boolean);
-    const poleMatch = String(fallbackTitle || '').match(/^(\[(?:🇺🇸|🇨🇳|🇩🇪|🇯🇵|🇰🇷|🇷🇺|🇧🇷|🌍)[^\]]+\])\s*/);
-    const yandexSuffixMatch = String(fallbackTitle || '').match(/(\s+—\s+Yandex(?:\s+Search|\s*\/\/\s*CyberLeninka)?)$/);
-    const extractedCandidate = String(article?.title || '').replace(/\s+/g, ' ').trim();
-    const rawExtractedTitle = (extractedCandidate.length >= 15 ? extractedCandidate : String(fallbackTitle || extractedCandidate || domain)).replace(/\s+/g, ' ').trim();
-    const baseTitle = poleMatch && !rawExtractedTitle.startsWith('[')
-      ? `${poleMatch[1]} ${rawExtractedTitle}`
-      : rawExtractedTitle;
-    const title = yandexSuffixMatch && !/Yandex/i.test(baseTitle)
-      ? `${baseTitle}${yandexSuffixMatch[1]}`
-      : baseTitle;
-    const siteName = String(article?.siteName || domain).replace(/\s+/g, ' ').trim();
+      if (tier2Result && tier2Result.ok && tier2Result.rawText) {
+        const tier2Blocked = isChallengeBlockedResponse(
+          200,
+          tier2Result.title || '',
+          tier2Result.rawText,
+          tier2Result.html || ''
+        );
+        if (tier2Blocked) {
+          emitMetric('tier2_challenge_skipped', { challengeBlocked: true });
+          return null;
+        }
+        if (tier2Result.rawText.length >= MIN_READABLE_CHARS) {
+          emitMetric('tier2_lightpanda_ok', { spaShellDetected: true });
+          return buildExtractedRecord({
+            finalUrl: tier2Result.url || currentUrl,
+            rawText: tier2Result.rawText,
+            articleContent: tier2Result.articleContent || tier2Result.rawText,
+            extractedCandidateTitle: tier2Result.title || '',
+            extractedSiteName: tier2Result.siteName || '',
+            extractedVia: 'lightpanda'
+          });
+        }
+      } else if (tier2Result?.reason) {
+        emitMetric(tier2Result.reason, {
+          code: tier2Result.code || null,
+          spaShellDetected: true
+        });
+      }
+    }
 
-    return {
-      url: currentUrl,
-      title: title || domain,
-      domain,
-      siteName: siteName || domain,
-      excerpt,
-      wordCount: words.length,
-      charCount: excerpt.length
-    };
+    // Se Tier-1 ainda tinha texto legível (>= 80 chars) mas marcou SPA e Tier-2 degradou, aproveita Tier-1
+    if (rawText.length >= MIN_READABLE_CHARS) {
+      emitMetric('tier1_ok');
+      return buildExtractedRecord({
+        finalUrl: currentUrl,
+        rawText,
+        articleContent: article?.content || rawText,
+        extractedCandidateTitle: article?.title || '',
+        extractedSiteName: article?.siteName || '',
+        extractedVia: 'readability'
+      });
+    }
+
+    return null;
   } catch (_) {
     return null;
   } finally {
@@ -640,8 +746,7 @@ function buildSnippetFallbackSource(item, maxChars = DEFAULT_MAX_CHARS) {
     const host = parsedUrl.hostname.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
     if (
       !host ||
-      FORBIDDEN_HOSTNAMES_LOCAL.has(host) ||
-      FORBIDDEN_SUFFIXES_LOCAL.some((s) => host.endsWith(s)) ||
+      isForbiddenHostname(host) ||
       (net.isIP(host) !== 0 && isPrivateOrReservedIp(host))
     ) {
       return null;
@@ -777,5 +882,7 @@ module.exports = {
   extractTopSources,
   buildSnippetFallbackSource,
   selectQueryFocusedPassages,
-  readBodyWithLimit
+  readBodyWithLimit,
+  validateOutboundTarget,
+  isChallengeBlockedResponse
 };

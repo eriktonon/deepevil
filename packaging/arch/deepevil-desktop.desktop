@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=DeepEvil
+GenericName=Sovereign AI Research Engine
+Comment=Local-first multi-pole AI research engine and sovereign desktop app
+Exec=/usr/bin/deepevil-desktop
+Icon=deepevil-desktop
+Terminal=false
+Categories=Network;Utility;Science;
+Keywords=AI;Research;Search;Local;LLM;Sovereign;
+StartupNotify=true
+StartupWMClass=deepevil-desktop

@@ -1,52 +1,56 @@
-services:
-  searxng:
-    # Tag versionada pinada (sem :latest) para determinismo e governança de CVE
-    image: searxng/searxng:2025.2.15-4a3474f0e
-    container_name: perplexity_searxng
-    ports:
-      - "127.0.0.1:${SEARXNG_PORT:-8888}:8080"
-    volumes:
-      - ./searxng:/etc/searxng:ro
-    environment:
-      - SEARXNG_BASE_URL=http://localhost:${SEARXNG_PORT:-8888}/
-      # Gere com `openssl rand -hex 32` e defina SEARXNG_SECRET no .env
-      - SEARXNG_SECRET=${SEARXNG_SECRET:-}
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    mem_limit: 512m
-    pids_limit: 128
-    restart: unless-stopped
+# ============================================================================
+# DeepEvil v2.0.0 — Standalone-First Hardened Docker Compose (AD-6, AD-8, INFRA-03)
+# ============================================================================
+# Default (`docker compose up -d`): runs standalone DeepEvil with Zero-ABI
+# node:sqlite + FTS5 local memory and keyless 7-pole web federation.
+#
+# Optional companion profiles (strictly opt-in):
+#   docker compose --profile searxng up -d
+#   docker compose --profile qdrant up -d
+#   docker compose --profile legacy-ollama up -d
 
-  perplexity_local:
+services:
+  deepevil:
     build: .
-    container_name: saas_perplexity_local
-    depends_on:
-      - searxng
+    image: deepevil:2.0.0
+    container_name: deepevil_core
     ports:
       - "127.0.0.1:${HOST_PORT:-8240}:3000"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
+      - NODE_ENV=production
       - PORT=3000
       - HOST=0.0.0.0
       - HOST_PORT=${HOST_PORT:-8240}
       - ALLOW_DOCKER_BRIDGE=true
-      - ALLOWED_HOSTS=${ALLOWED_HOSTS:-localhost:8240,127.0.0.1:8240,perplexity_local:3000,perplexity_local}
-      - DB_PATH=/app/data/perplexity.sqlite
-      - SEARCH_PROVIDER=${SEARCH_PROVIDER:-searxng}
+      - ALLOWED_HOSTS=${ALLOWED_HOSTS:-localhost:8240,127.0.0.1:8240,deepevil:3000,deepevil}
+      - DEEPEVIL_DATA_DIR=/data
+      - DEEPEVIL_CONFIG_DIR=/config
+      - DEEPEVIL_CACHE_DIR=/tmp/deepevil-cache
+      - DEEPEVIL_NO_DOTENV=1
+      - SEARCH_PROVIDER=${SEARCH_PROVIDER:-keyless}
       - SEARXNG_URL=${SEARXNG_URL:-http://searxng:8080}
       - BRAVE_SEARCH_API_KEY=${BRAVE_SEARCH_API_KEY:-}
-      - LLM_PROVIDER=${LLM_PROVIDER:-ollama}
+      - LLM_PROVIDER=${LLM_PROVIDER:-llama-server}
+      - LLAMA_BASE_URL=${LLAMA_BASE_URL:-http://host.docker.internal:8081}
+      - LLAMA_MODEL=${LLAMA_MODEL:-eriktonon/deepseek-v4.1-flash-1017:9b}
+      - LLAMA_CTX_SIZE=${LLAMA_CTX_SIZE:-16384}
+      - LLAMA_API_KEY=${LLAMA_API_KEY:-}
       - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       - OLLAMA_MODEL=${OLLAMA_MODEL:-eriktonon/deepseek-v4.1-flash-1017:9b}
-      - OLLAMA_NUM_CTX=${OLLAMA_NUM_CTX:-32768}
+      - QDRANT_ENABLED=${QDRANT_ENABLED:-false}
+      - QDRANT_URL=${QDRANT_URL:-http://qdrant:6333}
+      - LIGHTPANDA_ENABLED=${LIGHTPANDA_ENABLED:-false}
       - MAX_CHARS_PER_SOURCE=${MAX_CHARS_PER_SOURCE:-5500}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
     volumes:
-      - perplexity_sqlite_data:/app/data
+      - deepevil_data:/data
+      - deepevil_config:/config
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
     cap_drop:
       - ALL
     security_opt:
@@ -61,5 +65,69 @@ services:
       start_period: 15s
       retries: 3
 
+  searxng:
+    profiles:
+      - searxng
+    image: searxng/searxng:2026.12.6-8db8dcca1@sha256:14f88ab9eea04b0ac5466d9b55bb6d8bb0cc513b016e24cc126fc095636ed583
+    container_name: deepevil_searxng
+    ports:
+      - "127.0.0.1:${SEARXNG_PORT:-8888}:8080"
+    volumes:
+      - ./searxng:/etc/searxng:ro
+    environment:
+      - SEARXNG_BASE_URL=http://localhost:${SEARXNG_PORT:-8888}/
+      # Generate with `openssl rand -hex 32` and set SEARXNG_SECRET in your environment
+      - SEARXNG_SECRET=${SEARXNG_SECRET:-}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 128
+    restart: unless-stopped
+
+  qdrant:
+    profiles:
+      - qdrant
+    image: qdrant/qdrant:v1.13.6@sha256:bd67306b6cc77c98122cada2321eb60b20d00b19d26cb61c86681e7bd5951498
+    container_name: deepevil_qdrant
+    ports:
+      - "127.0.0.1:${QDRANT_PORT:-6333}:6333"
+    volumes:
+      - deepevil_qdrant_data:/qdrant/storage
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    pids_limit: 256
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/6333"]
+      interval: 20s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+  ollama:
+    profiles:
+      - legacy-ollama
+    image: ollama/ollama:0.40.21@sha256:8079c3b9ed3c128e1eb2f5f59157f5ad895b7050eb8a9fcd4c06f496b282c3fd
+    container_name: deepevil_ollama_legacy
+    ports:
+      - "127.0.0.1:${OLLAMA_PORT:-11434}:11434"
+    volumes:
+      - deepevil_ollama_models:/root/.ollama
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 8g
+    pids_limit: 256
+    restart: unless-stopped
+
 volumes:
-  perplexity_sqlite_data:
+  deepevil_data:
+  deepevil_config:
+  deepevil_qdrant_data:
+  deepevil_ollama_models:

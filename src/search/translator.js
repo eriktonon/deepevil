@@ -469,7 +469,7 @@ async function enrichMultiPolarQueriesWithTranslation(poles, rawQuery, {
       const mmRes = await httpRequest(mmUrl, {
         method: 'GET',
         headers: {
-          'User-Agent': 'DeepEvil/1.0 (Global Research Engine)',
+          'User-Agent': 'DeepEvil/2.0 (Sovereign Research Engine)',
           'Accept': 'application/json'
         },
         dispatcher: safeTranslatorDispatcher,

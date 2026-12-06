@@ -1,8 +1,44 @@
 'use strict';
 
+const crypto = require('node:crypto');
 const { Marked } = require('marked');
 const { sanitizeCitations } = require('./llm');
 const { escapeHtml, safeHttpUrl } = require('./security');
+
+/**
+ * Folha de estilos estática para o <iframe sandbox="" srcdoc="..."> do Split-View Source Reader.
+ * O hash SHA-256 exato desta string é incluído no cabeçalho CSP `style-src` de `src/server.js`,
+ * eliminando completamente `'unsafe-inline'` mantendo estilização Graphite Sovereign Dark isolada.
+ */
+const READER_SANDBOX_CSS = [
+  ':root{color-scheme:dark}',
+  'html,body{margin:0;padding:0;background:#0e0e11;color:#f5f5f7;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:15px;line-height:1.7;-webkit-font-smoothing:antialiased}',
+  'main{padding:20px 22px 32px;max-width:68ch;margin:0 auto}',
+  'h2,h3,h4{color:#f5f5f7;letter-spacing:-0.02em;line-height:1.3;margin:1.3em 0 0.55em}',
+  'h2{font-size:1.15rem}h3{font-size:1.02rem}h4{font-size:0.95rem}',
+  'p{margin:0 0 0.95em;color:#e4e4ec}',
+  'ul,ol{margin:0 0 1em;padding-left:1.35em;color:#e4e4ec}li{margin:0.3em 0}',
+  'blockquote{margin:1em 0;padding:10px 14px;border-left:3px solid #c99e56;background:#141418;color:#d0d0dc;border-radius:0 8px 8px 0}',
+  'pre{margin:1em 0;padding:12px 14px;background:#0a0a0c;border:1px solid #23232b;border-radius:8px;overflow-x:auto;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;line-height:1.55;color:#e8e8ee}',
+  'code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:0.88em;background:#1b1b21;padding:1px 5px;border-radius:4px;color:#e2c07d}',
+  'pre code{background:transparent;padding:0;color:inherit}',
+  'a{color:#7da4e0;text-decoration:underline;text-underline-offset:3px;word-break:break-word}',
+  'a:hover{color:#a8c5f0}',
+  'strong{color:#ffffff;font-weight:650}',
+  '.reader-empty{color:#9ea0b0;font-style:italic}'
+].join('');
+
+const READER_SANDBOX_STYLE_CSP_HASH = `sha256-${crypto
+  .createHash('sha256')
+  .update(READER_SANDBOX_CSS, 'utf8')
+  .digest('base64')}`;
+
+function buildReaderSandboxSrcdoc(sanitizedExcerptHtml, title = '') {
+  const safeTitle = escapeHtml(String(title || 'Fonte verificada'));
+  const bodyContent = String(sanitizedExcerptHtml || '').trim() ||
+    '<p class="reader-empty">Nenhum trecho textual disponível para esta fonte.</p>';
+  return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src '${READER_SANDBOX_STYLE_CSP_HASH}'; base-uri 'none'; form-action 'none'"><title>${safeTitle}</title><style>${READER_SANDBOX_CSS}</style></head><body><main>${bodyContent}</main></body></html>`;
+}
 
 const POLE_PREFIX_REGEX = /^\[(?:(?:🇺🇸|🇨🇳|🇩🇪|🇯🇵|🇰🇷|🇷🇺|🇧🇷|🌍)\s*)?([A-Z]{2})\]\s*/;
 
@@ -177,12 +213,16 @@ function renderTopSourcesStrip(turnId, sources = []) {
       const polePillHtml = iso
         ? `<span class="top-source-pole-tag pole-pill ${poleClass}" data-pole="${escapeHtml(iso)}">${escapeHtml(iso)}</span>`
         : '';
+      const dbSourceId = Number(src.id);
+      const dbSourceAttr = Number.isInteger(dbSourceId) && dbSourceId > 0
+        ? ` data-db-source-id="${dbSourceId}"`
+        : '';
 
       return `
         <a
           href="#source-${turnId}-${idx}"
           class="top-source-card ${poleClass}"
-          data-source-id="source-${turnId}-${idx}"
+          data-source-id="source-${turnId}-${idx}"${dbSourceAttr}
           title="${escapeHtml(`[${idx}] ${rawTitle} (${src.domain || ''})${origHint}`)}"
         >
           <span class="top-source-card-head">
@@ -264,10 +304,14 @@ function injectMathAndCitationsIntoText(escapedText, turnId, validSourcesMap, se
     const openUrlHtml = safeSrcUrl !== '#'
       ? `<a href="${escapeHtml(safeSrcUrl)}" target="_blank" rel="noopener noreferrer" class="citation-popover-open">Abrir fonte externa ↗</a>`
       : '';
+    const dbSourceId = Number(src.id);
+    const dbSourceAttr = Number.isInteger(dbSourceId) && dbSourceId > 0
+      ? ` data-db-source-id="${dbSourceId}"`
+      : '';
 
-    const popoverHtml = `<span class="citation-popover" role="dialog" aria-label="Prévia da fonte ${idx}" aria-hidden="true" data-citation-popover="${turnId}-${idx}"><span class="citation-popover-head"><span class="citation-popover-badge tabular-nums">[${idx}]</span>${polePill}<span class="citation-popover-domain">${escapeHtml(src.domain || '')}</span></span><span class="citation-popover-title">${escapeHtml(cleanTitle)}</span>${snippetPreview ? `<span class="citation-popover-excerpt">${escapeHtml(snippetPreview)}${hasMoreSnippet ? '…' : ''}</span>` : ''}${openUrlHtml}</span>`;
+    const popoverHtml = `<span class="citation-popover" role="dialog" aria-label="Prévia da fonte ${idx}" aria-hidden="true" data-citation-popover="${turnId}-${idx}" hx-disable><span class="citation-popover-head"><span class="citation-popover-badge tabular-nums">[${idx}]</span>${polePill}<span class="citation-popover-domain">${escapeHtml(src.domain || '')}</span></span><span class="citation-popover-title">${escapeHtml(cleanTitle)}</span>${snippetPreview ? `<span class="citation-popover-excerpt">${escapeHtml(snippetPreview)}${hasMoreSnippet ? '…' : ''}</span>` : ''}${openUrlHtml}</span>`;
 
-    return `<sup class="footnote-ref"><a href="#source-${turnId}-${idx}"${refIdAttr} class="citation-link" data-source-id="source-${turnId}-${idx}" aria-label="${escapeHtml(`Fonte ${idx}: ${cleanTitle}`)}" title="${escapeHtml(tooltip)}">[${idx}]${hostHiddenSpan}</a>${popoverHtml}</sup>`;
+    return `<sup class="footnote-ref"><a href="#source-${turnId}-${idx}"${refIdAttr} class="citation-link" data-source-id="source-${turnId}-${idx}"${dbSourceAttr} aria-label="${escapeHtml(`Fonte ${idx}: ${cleanTitle}`)}" title="${escapeHtml(tooltip)}">[${idx}]${hostHiddenSpan}</a>${popoverHtml}</sup>`;
   });
 
   return out;
@@ -418,13 +462,13 @@ function renderAnswerMarkdownWithFootnotes(markdownText, turnId, sources = []) {
 
       tablecell(cell) {
         const content = this.parser.parseInline(cell.tokens);
-        const alignAttr = cell.align && ['left', 'center', 'right'].includes(cell.align)
-          ? ` style="text-align:${cell.align}"`
+        const alignClassAttr = cell.align && ['left', 'center', 'right'].includes(cell.align)
+          ? ` class="align-${cell.align}"`
           : '';
         if (cell.header) {
-          return `<th scope="col"${alignAttr}>${content}</th>`;
+          return `<th scope="col"${alignClassAttr}>${content}</th>`;
         }
-        return `<td${alignAttr}>${content}</td>`;
+        return `<td${alignClassAttr}>${content}</td>`;
       },
 
       link({ href, title, text, tokens, autolink }) {
@@ -462,7 +506,7 @@ function renderAnswerMarkdownWithFootnotes(markdownText, turnId, sources = []) {
   });
 
   const bodyHtml = String(mdEngine.parse(cleanedMd) || '').trim();
-  return `${topStripHtml}\n<div class="answer-prose-content" id="answer-prose-${turnId}">${bodyHtml}</div>`.trim();
+  return `${topStripHtml}\n<div class="answer-prose-content" id="answer-prose-${turnId}" hx-disable>${bodyHtml}</div>`.trim();
 }
 
 /**
@@ -602,6 +646,75 @@ function renderTurnSourcesFootnotes(turnId, sources = [], meta = {}) {
       `
       : '';
 
+  const translateOptionsHtml = SUPPORTED_SEARCH_LANGUAGES.map(
+    (item) => `<option value="${escapeHtml(item.code)}">${escapeHtml(item.label)}</option>`
+  ).join('');
+
+  const buildCompletedActionToolbar = (sourcesCount) => `
+        <div class="turn-action-bar" aria-label="Ações da resposta">
+          <button
+            type="button"
+            class="turn-action-btn"
+            data-copy-turn="${turnId}"
+            data-orig-label="Copiar"
+            title="Copiar resposta limpa para a área de transferência"
+          >
+            <span class="copy-btn-label">Copiar</span>
+          </button>
+
+          <button
+            type="button"
+            class="turn-action-btn turn-rewrite-btn"
+            data-rewrite-turn="${turnId}"
+            data-orig-label="↻ Regerar"
+            title="Regerar resposta com o modelo selecionado"
+          >
+            <span class="rewrite-btn-label">↻ Regerar</span>
+          </button>
+
+          <a
+            href="/turns/${turnId}/export.md"
+            download="deepevil-turn-${turnId}.md"
+            class="turn-action-btn"
+            data-export-turn="${turnId}"
+            data-export-base="/turns/${turnId}/export.md"
+            title="Baixar relatório completo em Markdown (.md)"
+          >
+            <span>Exportar .md</span>
+          </a>
+
+          <div class="turn-translate-group" role="group" aria-label="Traduzir resposta">
+            <label for="translate-lang-${turnId}" class="sr-only">Idioma para tradução</label>
+            <select id="translate-lang-${turnId}" class="turn-translate-select" title="Selecionar idioma de destino">
+              ${translateOptionsHtml}
+            </select>
+            <button
+              type="button"
+              class="turn-action-btn turn-translate-btn"
+              data-translate-turn="${turnId}"
+              title="Traduzir esta resposta"
+            >
+              <span class="translate-btn-label">Traduzir</span>
+            </button>
+            <button
+              type="button"
+              id="restore-btn-${turnId}"
+              class="turn-action-btn turn-restore-btn"
+              data-restore-turn="${turnId}"
+              hidden
+              title="Restaurar resposta no idioma original"
+            >
+              <span>↺ Original</span>
+            </button>
+          </div>
+          ${sourcesCount > 0 ? `
+          <a href="#source-${turnId}-1" class="turn-action-btn turn-sources-jump" title="Ir para as fontes verificadas">
+            <span class="status-dot-inline" aria-hidden="true"></span>
+            <span class="tabular-nums">${sourcesCount} ${sourcesCount === 1 ? 'fonte verificada' : 'fontes verificadas'}</span>
+          </a>` : ''}
+        </div>
+      `;
+
   if (!sources || sources.length === 0) {
     if (status === 'pending' || status === 'searching' || status === 'extracting') {
       return `
@@ -611,11 +724,12 @@ function renderTurnSourcesFootnotes(turnId, sources = [], meta = {}) {
         </div>
       `;
     }
+    const emptyToolbarHtml = status === 'completed' ? buildCompletedActionToolbar(0) : retryToolbarHtml;
     return `
-      ${retryToolbarHtml}
+      ${emptyToolbarHtml}
       <footer class="turn-footnotes turn-footnotes-empty" aria-label="Fontes da resposta">
         <div class="footnotes-empty-notice">
-          Nenhuma fonte web pôde ser extraída com sucesso para esta resposta (alvos inacessíveis foram descartados).
+          Respondido diretamente pelo modelo local (nenhuma página web externa aplicada a esta resposta).
         </div>
       </footer>
     `.trim();
@@ -651,77 +765,10 @@ function renderTurnSourcesFootnotes(turnId, sources = [], meta = {}) {
       `
       : '';
 
-  const translateOptionsHtml = SUPPORTED_SEARCH_LANGUAGES.map(
-    (item) => `<option value="${escapeHtml(item.code)}">${escapeHtml(item.label)}</option>`
-  ).join('');
-
   // Gate nativo: actionToolbarHtml só existe quando status === 'completed'
   const actionToolbarHtml =
     status === 'completed'
-      ? `
-        <div class="turn-action-bar" aria-label="Ações da resposta">
-          <button
-            type="button"
-            class="turn-action-btn"
-            data-copy-turn="${turnId}"
-            data-orig-label="Copiar"
-            title="Copiar resposta limpa para a área de transferência"
-          >
-            <span class="copy-btn-label">Copiar</span>
-          </button>
-
-          <button
-            type="button"
-            class="turn-action-btn turn-rewrite-btn"
-            data-rewrite-turn="${turnId}"
-            data-orig-label="↻ Regerar"
-            title="Regerar resposta com o modelo selecionado reutilizando as fontes já extraídas"
-          >
-            <span class="rewrite-btn-label">↻ Regerar</span>
-          </button>
-
-          <a
-            href="/turns/${turnId}/export.md"
-            download="deepevil-turn-${turnId}.md"
-            class="turn-action-btn"
-            data-export-turn="${turnId}"
-            data-export-base="/turns/${turnId}/export.md"
-            title="Baixar relatório completo em Markdown (.md) com citações e notas de rodapé"
-          >
-            <span>Exportar .md</span>
-          </a>
-
-          <div class="turn-translate-group" role="group" aria-label="Traduzir resposta">
-            <label for="translate-lang-${turnId}" class="sr-only">Idioma para tradução</label>
-            <select id="translate-lang-${turnId}" class="turn-translate-select" title="Selecionar idioma de destino">
-              ${translateOptionsHtml}
-            </select>
-            <button
-              type="button"
-              class="turn-action-btn turn-translate-btn"
-              data-translate-turn="${turnId}"
-              title="Traduzir esta resposta preservando as citações [1][2]"
-            >
-              <span class="translate-btn-label">Traduzir</span>
-            </button>
-            <button
-              type="button"
-              id="restore-btn-${turnId}"
-              class="turn-action-btn turn-restore-btn"
-              data-restore-turn="${turnId}"
-              hidden
-              title="Restaurar resposta no idioma original"
-            >
-              <span>↺ Original</span>
-            </button>
-          </div>
-
-          <a href="#source-${turnId}-1" class="turn-action-btn turn-sources-jump" title="Ir para as fontes verificadas">
-            <span class="status-dot-inline" aria-hidden="true"></span>
-            <span class="tabular-nums">${sources.length} ${sources.length === 1 ? 'fonte verificada' : 'fontes verificadas'}</span>
-          </a>
-        </div>
-      `
+      ? buildCompletedActionToolbar(sources.length)
       : retryToolbarHtml;
 
   const itemsHtml = sources
@@ -742,9 +789,15 @@ function renderTurnSourcesFootnotes(turnId, sources = [], meta = {}) {
         safeSrcUrl !== '#'
           ? `<a href="${escapeHtml(safeSrcUrl)}" target="_blank" rel="noopener noreferrer" class="footnote-link">${escapeHtml(cleanTitle)}</a>`
           : `<span class="footnote-link footnote-link-disabled">${escapeHtml(cleanTitle)}</span>`;
+      const dbSourceId = Number(src.id);
+      const hasDbSourceId = Number.isInteger(dbSourceId) && dbSourceId > 0;
+      const openReaderBtnHtml = hasDbSourceId
+        ? `<span class="meta-sep" aria-hidden="true">·</span>
+           <button type="button" class="footnote-reader-btn" data-open-reader-source="${dbSourceId}" aria-label="Abrir fonte ${idx} no leitor lateral">Ler no painel</button>`
+        : '';
 
       return `
-        <li id="${sourceAnchorId}" class="footnote-item" tabindex="-1">
+        <li id="${sourceAnchorId}" class="footnote-item" tabindex="-1"${hasDbSourceId ? ` data-db-source-id="${dbSourceId}"` : ''}>
           <div class="footnote-item-header">
             <a href="${backRefHref}" class="footnote-badge tabular-nums" title="Voltar para a citação [${idx}] no texto">[${idx}]</a>
             <div class="footnote-title-group">
@@ -759,12 +812,13 @@ function renderTurnSourcesFootnotes(turnId, sources = [], meta = {}) {
                 <span class="footnote-stats tabular-nums">${wordCount} palavras extraídas</span>
                 <span class="meta-sep" aria-hidden="true">·</span>
                 <a href="${backRefHref}" class="footnote-backlink" title="Voltar para citação no texto">↩ voltar à citação [${idx}]</a>
+                ${openReaderBtnHtml}
               </div>
             </div>
           </div>
           <details class="footnote-excerpt-details">
             <summary class="footnote-excerpt-summary">Ver trecho extraído</summary>
-            <blockquote class="footnote-excerpt-text"${safeSrcUrl !== '#' ? ` cite="${escapeHtml(safeSrcUrl)}"` : ''}>
+            <blockquote class="footnote-excerpt-text" hx-disable${safeSrcUrl !== '#' ? ` cite="${escapeHtml(safeSrcUrl)}"` : ''}>
               ${escapeHtml(previewExcerpt)}${hasMore ? '…' : ''}
             </blockquote>
           </details>
@@ -819,8 +873,8 @@ function renderPipelineStatusBadge(status, details = {}) {
     pending: 'Preparando pesquisa…',
     searching: 'Buscando fontes…',
     extracting: `Extraindo ${attempted > 0 ? attempted : 'as'} páginas…`,
-    streaming: `Sintetizando resposta…${extracted > 0 ? ` (${extracted} ${extracted === 1 ? 'fonte' : 'fontes'})` : ''}${details.model ? ` · ${escapeHtml(details.model)}` : ''}`,
-    completed: `${extracted}${attempted > 0 ? `/${attempted}` : ''} fontes verificadas${details.model ? ` · ${escapeHtml(details.model)}` : ''}${durationSec ? ` · ${durationSec}` : ''}`,
+    streaming: `${extracted > 0 ? `Sintetizando resposta… (${extracted} ${extracted === 1 ? 'fonte' : 'fontes'})` : 'Respondendo via modelo local…'}${details.model ? ` · ${escapeHtml(details.model)}` : ''}`,
+    completed: `${extracted > 0 ? `${extracted}${attempted > 0 ? `/${attempted}` : ''} ${extracted === 1 ? 'fonte verificada' : 'fontes verificadas'}` : 'Conhecimento local (sem fontes web)'}${details.model ? ` · ${escapeHtml(details.model)}` : ''}${durationSec ? ` · ${durationSec}` : ''}`,
     error: `Falha no processamento: ${escapeHtml(details.errorMessage || 'erro inesperado')}`
   };
 
@@ -876,8 +930,17 @@ function renderPipelineStatusBadge(status, details = {}) {
     ? `<div class="pipeline-subhint">${escapeHtml(subHintText)}</div>`
     : '';
 
+  const progressClassMap = {
+    pending: 'progress-pending',
+    searching: 'progress-searching',
+    extracting: 'progress-extracting',
+    streaming: 'progress-streaming',
+    completed: 'progress-completed'
+  };
+  const progressClass = progressClassMap[status] || 'progress-pending';
+
   const progressBarHtml = isRunning
-    ? `<div class="pipeline-progress-track" role="progressbar" aria-label="Progresso da pesquisa e síntese" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progressPct}"><div class="pipeline-progress-fill" style="width: ${progressPct}%"></div></div>`
+    ? `<div class="pipeline-progress-track" role="progressbar" aria-label="Progresso da pesquisa e síntese" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progressPct}"><div class="pipeline-progress-fill ${progressClass}"></div></div>`
     : '';
 
   const text = labelMap[status] || labelMap.pending;
@@ -1323,6 +1386,433 @@ function renderComposerForm(activeConversation = null, isOob = false, options = 
 }
 
 /**
+ * Renderiza o painel lateral Split-View Source Reader com <iframe sandbox=""> isolado
+ * (zero allow-scripts, zero allow-same-origin), mini-compositor "Perguntar sobre esta página"
+ * e gatilho "Abrir página interativa" para janela auxiliar Tauri sem IPC.
+ */
+function renderSplitViewReaderPanel() {
+  return `
+    <aside
+      id="source-reader-panel"
+      class="source-reader-panel"
+      aria-label="Leitor de fonte em tela dividida"
+      hidden
+    >
+      <header class="reader-panel-header">
+        <div class="reader-panel-meta-row">
+          <span id="reader-citation-badge" class="reader-citation-badge tabular-nums">[1]</span>
+          <span id="reader-domain" class="reader-domain">fonte</span>
+          <span class="meta-sep" aria-hidden="true">·</span>
+          <span id="reader-word-count" class="reader-word-count tabular-nums">0 palavras</span>
+        </div>
+        <h2 id="reader-title" class="reader-title">Selecione uma fonte verificada</h2>
+        <div class="reader-panel-actions">
+          <button
+            type="button"
+            id="reader-open-external-btn"
+            class="de-btn de-btn-secondary reader-external-btn"
+            disabled
+            title="Abrir página interativa em janela auxiliar isolada (sem IPC Tauri) ou nova aba segura"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+              <polyline points="15 3 21 3 21 9"></polyline>
+              <line x1="10" y1="14" x2="21" y2="3"></line>
+            </svg>
+            <span>Abrir página interativa</span>
+          </button>
+          <button
+            type="button"
+            id="reader-close-btn"
+            class="de-icon-close-btn"
+            aria-label="Fechar leitor de fonte"
+            title="Fechar leitor (Esc)"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="reader-body-host" hx-disable>
+        <div id="reader-status" class="reader-status" role="status" aria-live="polite" hidden></div>
+        <iframe
+          id="reader-sandbox-frame"
+          class="reader-sandbox-frame"
+          sandbox=""
+          title="Conteúdo sanitizado da fonte selecionada"
+        ></iframe>
+      </div>
+
+      <footer class="reader-panel-footer">
+        <form id="reader-ask-form" class="reader-ask-form" novalidate>
+          <label for="reader-ask-input" class="reader-ask-label">Perguntar sobre esta página</label>
+          <div class="reader-ask-row">
+            <input
+              type="text"
+              id="reader-ask-input"
+              name="question"
+              class="reader-ask-input"
+              maxlength="2000"
+              required
+              autocomplete="off"
+              placeholder="Pergunte algo ancorado exclusivamente nesta fonte…"
+            >
+            <button type="submit" id="reader-ask-submit" class="de-btn de-btn-primary reader-ask-submit-btn">
+              <span>Perguntar</span>
+            </button>
+          </div>
+          <div id="reader-ask-feedback" class="reader-ask-feedback" role="status" aria-live="polite" hidden></div>
+        </form>
+      </footer>
+    </aside>
+  `.trim();
+}
+
+/**
+ * Renderiza o First-Run Hardware Onboarding Wizard (STORY-04 AC-1).
+ */
+function renderOnboardingModal() {
+  return `
+    <div
+      id="onboarding-modal"
+      class="de-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="onboarding-modal-title"
+      aria-describedby="onboarding-modal-desc"
+      hidden
+    >
+      <div class="de-modal-panel de-modal-lg" tabindex="-1">
+        <header class="de-modal-header">
+          <div class="de-modal-title-group">
+            <span class="de-modal-brand-mark" aria-hidden="true">
+              ${renderDeepEvilDIcon(24, 'onboarding-d-clip')}
+            </span>
+            <div>
+              <h2 id="onboarding-modal-title" class="de-modal-title">Assistente de Hardware &amp; Modelo Local</h2>
+              <p id="onboarding-modal-desc" class="de-modal-subtitle">
+                Detectamos os recursos desta máquina para recomendar o tier soberano <code class="de-code-inline">eriktonon/*</code> ideal sem configurar arquivos manualmente.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            id="onboarding-close-btn"
+            class="de-icon-close-btn"
+            aria-label="Fechar assistente de hardware"
+            title="Fechar (Esc)"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </header>
+
+        <div class="de-modal-body">
+          <section class="hw-telemetry-grid" aria-label="Resumo de hardware detectado">
+            <div class="hw-spec-cell">
+              <span class="hw-spec-kicker">Processador</span>
+              <span id="onboarding-hw-cpu" class="hw-spec-value">Analisando…</span>
+            </div>
+            <div class="hw-spec-cell">
+              <span class="hw-spec-kicker">Memória RAM</span>
+              <span id="onboarding-hw-ram" class="hw-spec-value tabular-nums">—</span>
+            </div>
+            <div class="hw-spec-cell">
+              <span class="hw-spec-kicker">GPU &amp; VRAM</span>
+              <span id="onboarding-hw-gpu" class="hw-spec-value tabular-nums">—</span>
+            </div>
+            <div class="hw-spec-cell">
+              <span class="hw-spec-kicker">Backend</span>
+              <span id="onboarding-hw-backend" class="hw-spec-value">auto</span>
+            </div>
+          </section>
+
+          <section class="onboarding-tiers-section" aria-label="Tiers soberanos eriktonon">
+            <div class="de-section-head">
+              <h3 class="de-section-title">Escolha o modelo soberano para iniciar</h3>
+              <label class="de-checkbox-inline" for="onboarding-ollama-reuse">
+                <input type="checkbox" id="onboarding-ollama-reuse" checked>
+                <span>Reusar blobs verificados do Ollama (0-Copy)</span>
+              </label>
+            </div>
+            <div id="onboarding-tier-list" class="onboarding-tier-list" role="radiogroup" aria-label="Modelos recomendados por hardware"></div>
+          </section>
+
+          <section id="onboarding-progress-panel" class="download-progress-card" aria-label="Progresso de instalação do modelo" hidden>
+            <div class="download-progress-top">
+              <span id="onboarding-progress-stage" class="download-progress-stage">Preparando download…</span>
+              <span id="onboarding-progress-pct" class="download-progress-pct tabular-nums">0%</span>
+            </div>
+            <progress id="onboarding-progress-bar" class="de-progress-bar" max="100" value="0" aria-label="Progresso do download do modelo"></progress>
+            <div class="download-progress-bottom">
+              <span id="onboarding-progress-metrics" class="download-progress-metrics tabular-nums">0 MB / 0 MB</span>
+              <div class="download-progress-actions">
+                <button type="button" id="onboarding-pause-btn" class="de-btn de-btn-secondary de-btn-sm">Pausar</button>
+                <button type="button" id="onboarding-cancel-btn" class="de-btn de-btn-danger de-btn-sm">Cancelar</button>
+              </div>
+            </div>
+          </section>
+
+          <div id="onboarding-feedback" class="de-inline-feedback" role="status" aria-live="polite" hidden></div>
+        </div>
+
+        <footer class="de-modal-footer">
+          <button type="button" id="onboarding-skip-btn" class="de-btn de-btn-ghost">Configurar depois</button>
+          <button type="button" id="onboarding-install-btn" class="de-btn de-btn-primary">
+            <span>Instalar e ativar modelo</span>
+          </button>
+        </footer>
+      </div>
+    </div>
+  `.trim();
+}
+
+/**
+ * Renderiza o Seletor de 5 Tiers eriktonon/* & Model Manager UI (STORY-04 AC-2).
+ */
+function renderModelManagerModal() {
+  return `
+    <div
+      id="model-manager-modal"
+      class="de-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="model-manager-title"
+      aria-describedby="model-manager-desc"
+      hidden
+    >
+      <div class="de-modal-panel de-modal-xl" tabindex="-1">
+        <header class="de-modal-header">
+          <div class="de-modal-title-group">
+            <div>
+              <h2 id="model-manager-title" class="de-modal-title">Gerenciador de Modelos <code class="de-code-inline">eriktonon/*</code></h2>
+              <p id="model-manager-desc" class="de-modal-subtitle">
+                Alterne entre os 5 tiers de hardware sem reiniciar o app nem editar arquivos de ambiente.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            id="model-manager-close-btn"
+            class="de-icon-close-btn"
+            aria-label="Fechar gerenciador de modelos"
+            title="Fechar (Esc)"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </header>
+
+        <div class="de-modal-body">
+          <section class="mm-runtime-strip" aria-label="Estado atual do motor LLM">
+            <div class="mm-runtime-info">
+              <span id="mm-runtime-state-badge" class="de-pill de-pill-neutral">Verificando runtime…</span>
+              <span id="mm-runtime-hardware-meta" class="mm-runtime-meta tabular-nums">Backend local</span>
+            </div>
+            <div class="mm-runtime-actions">
+              <button
+                type="button"
+                id="mm-open-onboarding-btn"
+                class="de-btn de-btn-ghost de-btn-sm"
+              >Diagnóstico de hardware</button>
+              <button
+                type="button"
+                id="mm-unload-vram-btn"
+                class="de-btn de-btn-secondary de-btn-sm"
+                title="Encerrar llama-server imediatamente para liberar VRAM/RAM"
+              >Descarregar VRAM</button>
+            </div>
+          </section>
+
+          <div id="mm-oom-alert" class="de-oom-alert" role="alert" hidden></div>
+
+          <div class="mm-tier-tabs" role="tablist" aria-label="Filtrar modelos por tier de hardware">
+            <button type="button" class="mm-tier-tab is-active" role="tab" aria-selected="true" data-mm-tier-filter="all">Todos (7)</button>
+            <button type="button" class="mm-tier-tab" role="tab" aria-selected="false" data-mm-tier-filter="eco">Eco 2B</button>
+            <button type="button" class="mm-tier-tab" role="tab" aria-selected="false" data-mm-tier-filter="light">Leve 4B</button>
+            <button type="button" class="mm-tier-tab" role="tab" aria-selected="false" data-mm-tier-filter="balanced">Equilibrado 8B/9B</button>
+            <button type="button" class="mm-tier-tab" role="tab" aria-selected="false" data-mm-tier-filter="standard_search">Padrão Search 9B</button>
+            <button type="button" class="mm-tier-tab" role="tab" aria-selected="false" data-mm-tier-filter="deep_research">Deep Research 27B/30B</button>
+          </div>
+
+          <div id="mm-model-list" class="mm-model-list" aria-live="polite"></div>
+          <div id="mm-feedback" class="de-inline-feedback" role="status" aria-live="polite" hidden></div>
+        </div>
+      </div>
+    </div>
+  `.trim();
+}
+
+/**
+ * Renderiza a Settings UI com persistência segura (0600) e degradação Web/Headless (STORY-04 AC-4).
+ */
+function renderSettingsModal() {
+  const langOptionsHtml = SUPPORTED_SEARCH_LANGUAGES.map(
+    (item) => `<option value="${escapeHtml(item.code)}">${escapeHtml(item.label)}</option>`
+  ).join('');
+
+  return `
+    <div
+      id="settings-modal"
+      class="de-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="settings-modal-title"
+      aria-describedby="settings-modal-desc"
+      hidden
+    >
+      <div class="de-modal-panel de-modal-md" tabindex="-1">
+        <header class="de-modal-header">
+          <div class="de-modal-title-group">
+            <div>
+              <h2 id="settings-modal-title" class="de-modal-title">Configurações</h2>
+              <p id="settings-modal-desc" class="de-modal-subtitle">
+                Preferências persistidas atomicamente em <code class="de-code-inline">config.json</code> (permissão <code class="de-code-inline">0600</code>).
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            id="settings-close-btn"
+            class="de-icon-close-btn"
+            aria-label="Fechar configurações"
+            title="Fechar (Esc)"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </header>
+
+        <form id="settings-form" class="de-modal-body settings-form" novalidate>
+          <fieldset class="settings-fieldset">
+            <legend class="settings-legend">Pesquisa &amp; Interface</legend>
+
+            <div class="settings-grid-2">
+              <div class="settings-field">
+                <label for="setting-ui-language" class="settings-label">Idioma padrão</label>
+                <select id="setting-ui-language" name="ui.language" class="settings-select">
+                  ${langOptionsHtml}
+                </select>
+              </div>
+
+              <div class="settings-field">
+                <label for="setting-ui-defaultFocus" class="settings-label">Foco padrão</label>
+                <select id="setting-ui-defaultFocus" name="ui.defaultFocus" class="settings-select">
+                  <option value="web">Web Global</option>
+                  <option value="secops">SecOps / CVE</option>
+                  <option value="code">Code / Docs</option>
+                  <option value="academic">Academic</option>
+                  <option value="hybrid">Híbrido (Local + Web)</option>
+                </select>
+              </div>
+
+              <div class="settings-field">
+                <label for="setting-ui-defaultScope" class="settings-label">Escopo geográfico</label>
+                <select id="setting-ui-defaultScope" name="ui.defaultScope" class="settings-select">
+                  <option value="global">Global · 7 polos</option>
+                  <option value="external">Externo · 6 polos</option>
+                  <option value="brazil">Brasil</option>
+                </select>
+              </div>
+
+              <div class="settings-field">
+                <label for="setting-llm-idleUnloadSecs" class="settings-label">Auto-descarregar VRAM (ociosidade)</label>
+                <select id="setting-llm-idleUnloadSecs" name="llm.idleUnloadSecs" class="settings-select tabular-nums">
+                  <option value="0">Desativado</option>
+                  <option value="120">2 minutos (120s)</option>
+                  <option value="300">5 minutos (300s · padrão)</option>
+                  <option value="600">10 minutos (600s)</option>
+                  <option value="1800">30 minutos (1800s)</option>
+                </select>
+              </div>
+            </div>
+
+            <label class="settings-toggle-row" for="setting-ui-minimizeToTray">
+              <span class="settings-toggle-copy">
+                <span class="settings-toggle-title">Minimizar para a bandeja do sistema</span>
+                <span class="settings-toggle-desc">Mantém o servidor local pronto em segundo plano ao fechar a janela principal no Desktop.</span>
+              </span>
+              <input type="checkbox" id="setting-ui-minimizeToTray" name="ui.minimizeToTray" class="settings-checkbox">
+            </label>
+          </fieldset>
+
+          <fieldset class="settings-fieldset">
+            <legend class="settings-legend">Extração Web &amp; Memória Local</legend>
+
+            <label class="settings-toggle-row" for="setting-extraction-lightpandaEnabled">
+              <span class="settings-toggle-copy">
+                <span class="settings-toggle-title">Extrator SPA sob demanda (Lightpanda)</span>
+                <span class="settings-toggle-desc">Acionado somente quando páginas dinâmicas JS retornam conteúdo insuficiente na extração Readability.</span>
+              </span>
+              <input type="checkbox" id="setting-extraction-lightpandaEnabled" name="extraction.lightpandaEnabled" class="settings-checkbox">
+            </label>
+
+            <label class="settings-toggle-row" for="setting-memory-qdrantEnabled">
+              <span class="settings-toggle-copy">
+                <span class="settings-toggle-title">Índice semântico Qdrant (opt-in)</span>
+                <span class="settings-toggle-desc">A memória local offline SQLite FTS5 funciona sempre por padrão; ative o Qdrant apenas se possuir servidor dedicado.</span>
+              </span>
+              <input type="checkbox" id="setting-memory-qdrantEnabled" name="memory.qdrantEnabled" class="settings-checkbox">
+            </label>
+          </fieldset>
+
+          <fieldset id="settings-desktop-only-group" class="settings-fieldset settings-fieldset-desktop">
+            <legend class="settings-legend">
+              <span>Hardware &amp; Armazenamento (Somente Desktop)</span>
+              <span id="settings-desktop-mode-badge" class="de-pill de-pill-neutral">Modo Web</span>
+            </legend>
+            <p id="settings-desktop-note" class="settings-desktop-note">
+              Alterações de backend GPU, camadas VRAM e diretório de modelos são aplicadas exclusivamente via canal IPC local do DeepEvil Desktop.
+            </p>
+            <div class="settings-grid-2">
+              <div class="settings-field">
+                <label for="setting-llm-backend" class="settings-label">Backend LLM</label>
+                <select id="setting-llm-backend" name="llm.backend" class="settings-select" disabled>
+                  <option value="auto">Automático</option>
+                  <option value="cuda">CUDA (NVIDIA)</option>
+                  <option value="vulkan">Vulkan</option>
+                  <option value="metal">Metal (Apple Silicon)</option>
+                  <option value="cpu">CPU Only</option>
+                </select>
+              </div>
+              <div class="settings-field">
+                <label for="setting-llm-gpuLayers" class="settings-label">Camadas GPU (-ngl)</label>
+                <input type="text" id="setting-llm-gpuLayers" name="llm.gpuLayers" class="settings-input tabular-nums" value="auto" placeholder="auto ou número" disabled>
+              </div>
+            </div>
+            <div class="settings-field">
+              <label for="setting-storage-modelsDir" class="settings-label">Pasta de modelos (.gguf)</label>
+              <input type="text" id="setting-storage-modelsDir" name="storage.modelsDir" class="settings-input" placeholder="Padrão XDG (~/.local/share/deepevil/models)" disabled>
+            </div>
+          </fieldset>
+
+          <section class="settings-secrets-box" aria-label="Status de chaves externas configuradas">
+            <span class="settings-secrets-title">Chaves externas (mascaradas — nunca expostas na interface)</span>
+            <div id="settings-secrets-summary" class="settings-secrets-summary">Carregando status…</div>
+          </section>
+
+          <div id="settings-feedback" class="de-inline-feedback" role="status" aria-live="polite" hidden></div>
+
+          <footer class="de-modal-footer settings-footer">
+            <button type="button" id="settings-cancel-btn" class="de-btn de-btn-ghost">Cancelar</button>
+            <button type="submit" id="settings-save-btn" class="de-btn de-btn-primary">Salvar configurações</button>
+          </footer>
+        </form>
+      </div>
+    </div>
+  `.trim();
+}
+
+/**
  * Renderiza o palco principal (#main-stage):
  * - Home vazia (.stage-empty): wordmark centralizado + subtítulo + Composer imediatamente abaixo + chips.
  * - Thread (.stage-thread): header enxuto + cards de turnos + composer ancorado no rodapé.
@@ -1402,13 +1892,59 @@ function renderMainStage(activeConversation = null, envStatus = {}) {
         <span class="topbar-mobile-brand mobile-only-brand" aria-hidden="true">DeepEvil</span>
       </div>
       <div class="topbar-right">
-        <span class="topbar-model-pill" id="top-bar-llm-badge">
+        <button
+          type="button"
+          class="topbar-model-pill topbar-model-trigger"
+          id="top-bar-llm-badge"
+          aria-haspopup="dialog"
+          aria-controls="model-manager-modal"
+          title="Abrir gerenciador de modelos soberanos eriktonon/* (5 tiers)"
+        >
           <span class="status-dot-inline" aria-hidden="true"></span>
           <span class="topbar-model-name">${escapeHtml(envStatus.model || 'granite4.2:latest')}</span>
-        </span>
+          <svg class="topbar-pill-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 12 15 18 9"></polyline>
+          </svg>
+        </button>
+        <button
+          type="button"
+          id="open-onboarding-btn"
+          class="topbar-action-btn"
+          aria-haspopup="dialog"
+          aria-controls="onboarding-modal"
+          aria-label="Abrir assistente de hardware e modelos"
+          title="Diagnóstico de hardware e recomendação de tier"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="4" y="4" width="16" height="16" rx="2"></rect>
+            <rect x="9" y="9" width="6" height="6"></rect>
+            <path d="M9 1v3"></path><path d="M15 1v3"></path>
+            <path d="M9 20v3"></path><path d="M15 20v3"></path>
+            <path d="M20 9h3"></path><path d="M20 14h3"></path>
+            <path d="M1 9h3"></path><path d="M1 14h3"></path>
+          </svg>
+          <span class="topbar-action-label">Tiers</span>
+        </button>
+        <button
+          type="button"
+          id="open-settings-btn"
+          class="topbar-icon-btn"
+          aria-haspopup="dialog"
+          aria-controls="settings-modal"
+          aria-label="Abrir configurações"
+          title="Configurações do DeepEvil"
+        >
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
       </div>
     </header>
+    <div id="runtime-alert-banner" class="runtime-alert-banner" role="alert" hidden></div>
   `;
+
+  const uiCfg = envStatus.config?.ui || {};
 
   return `
     <div id="stage-shell" class="stage-shell ${stageModeClass}">
@@ -1422,7 +1958,10 @@ function renderMainStage(activeConversation = null, envStatus = {}) {
         </div>
         ${renderComposerForm(activeConversation, false, {
           models: envStatus.models || [],
-          activeModel: envStatus.model || ''
+          activeModel: envStatus.model || '',
+          activeScope: uiCfg.defaultScope || 'global',
+          activeLang: uiCfg.language || 'pt-BR',
+          activeFocus: uiCfg.defaultFocus || 'web'
         })}
         ${heroSuggestions}
       </div>
@@ -1431,31 +1970,40 @@ function renderMainStage(activeConversation = null, envStatus = {}) {
 }
 
 /**
- * Renderiza o documento HTML completo da aplicação DeepEvil (Obsidian Editorial Técnico, WCAG 2.1 AA).
+ * Renderiza o documento HTML completo da aplicação DeepEvil (Graphite & Obsidian Sovereign Dark, WCAG 2.1 AA/AAA).
  */
 function renderFullPage({ conversations = [], activeConversation = null, envStatus = {} }) {
   const pageTitle = activeConversation?.title
     ? `${activeConversation.title} — DeepEvil`
     : 'DeepEvil';
+  const onboardingCompleted = Boolean(envStatus.config?.onboardingCompleted);
+  const desktopMode = Boolean(envStatus.desktopMode);
 
   return `<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"selfRequestsOnly":true,"includeIndicatorStyles":false}'>
   <title>${escapeHtml(pageTitle)}</title>
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=deepevil-9">
-  <link rel="shortcut icon" href="/favicon.ico?v=deepevil-9">
-  <link rel="stylesheet" href="/styles.css?v=deepevil-9">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=deepevil-10">
+  <link rel="shortcut icon" href="/favicon.ico?v=deepevil-10">
+  <link rel="stylesheet" href="/styles.css?v=deepevil-10">
   <script src="/vendor/htmx.min.js" defer></script>
-  <script src="/app.js?v=deepevil-9" defer></script>
+  <script src="/desktop-bridge.js?v=deepevil-10" defer></script>
+  <script src="/app.js?v=deepevil-10" defer></script>
 </head>
 <body>
   <a href="#main-stage" class="skip-link">Pular para o conteúdo principal</a>
 
   <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
 
-  <div id="app-shell" class="app-shell">
+  <div
+    id="app-shell"
+    class="app-shell"
+    data-onboarding-completed="${onboardingCompleted ? 'true' : 'false'}"
+    data-desktop-mode="${desktopMode ? 'true' : 'false'}"
+  >
     <!-- Barra Lateral: Histórico de Pesquisas -->
     <aside id="app-sidebar" class="app-sidebar" aria-label="Histórico de pesquisas">
       <div class="sidebar-header">
@@ -1541,7 +2089,7 @@ function renderFullPage({ conversations = [], activeConversation = null, envStat
       <div class="sidebar-footer">
         <div class="privacy-badge">
           <span class="privacy-dot" aria-hidden="true"></span>
-          <span>Local · <code>127.0.0.1:3000</code></span>
+          <span>Local · <code>127.0.0.1</code></span>
         </div>
       </div>
     </aside>
@@ -1550,12 +2098,23 @@ function renderFullPage({ conversations = [], activeConversation = null, envStat
     <main id="main-stage" class="app-main" tabindex="-1">
       ${renderMainStage(activeConversation, envStatus)}
     </main>
+
+    <!-- Painel Lateral Split-View Source Reader -->
+    ${renderSplitViewReaderPanel()}
   </div>
+
+  <!-- Modais Desktop UX: Hardware Onboarding, Seletor 5 Tiers eriktonon/* e Configurações -->
+  ${renderOnboardingModal()}
+  ${renderModelManagerModal()}
+  ${renderSettingsModal()}
 </body>
 </html>`;
 }
 
 module.exports = {
+  READER_SANDBOX_CSS,
+  READER_SANDBOX_STYLE_CSP_HASH,
+  buildReaderSandboxSrcdoc,
   escapeHtml,
   renderDeepEvilLogo,
   renderDeepEvilDIcon,
@@ -1569,6 +2128,10 @@ module.exports = {
   renderSidebarConversations,
   renderComposerContextSlot,
   renderComposerForm,
+  renderSplitViewReaderPanel,
+  renderOnboardingModal,
+  renderModelManagerModal,
+  renderSettingsModal,
   renderMainStage,
   renderFullPage
 };

@@ -1,4 +1,4 @@
-name: DeepEvil CI & Stable Release Pipeline
+name: DeepEvil v2.0 CI & Multi-OS Release Pipeline
 
 on:
   push:
@@ -11,65 +11,295 @@ on:
     branches:
       - main
 
+# INFRA-02: Least-privilege read-only permissions globally.
+# Release write scope is granted ONLY to the tag-gated `publish-release` job.
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: deepevil-ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  validate-and-test:
-    name: Validate, AppSec & Golden Test Suite (43/43)
-    runs-on: ubuntu-latest
+  validate-node:
+    name: Node 22 Core, AppSec Audit, Packaging Smoke & Docker
+    runs-on: ubuntu-22.04
     env:
       NODE_ENV: test
-      OLLAMA_MODEL: eriktonon/deepseek-v4.1-flash-1017:9b
+      QDRANT_ENABLED: "false"
+      LLM_PROVIDER: llama-server
+      LLAMA_MODEL: eriktonon/deepseek-v4.1-flash-1017:9b
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Setup Node.js 22 LTS
-        uses: actions/setup-node@v4
+      - name: Setup Node.js 22.23.5 LTS (node:sqlite + FTS5)
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: "22"
+          node-version: "22.23.5"
           cache: "npm"
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Install dependencies deterministically
+        run: npm ci --ignore-scripts
 
-      - name: Validate syntax across core modules
+      - name: Validate syntax & CLI doctor
         run: |
-          node --check src/server.js
-          node --check src/search.js
-          node --check src/extractor.js
-          node --check src/llm.js
-          node --check src/render.js
-          node --check src/db.js
-          node --check src/qdrant.js
+          node --check bin/deepevil-server.js
+          for f in src/*.js src/search/*.js; do node --check "$f"; done
+          node bin/deepevil-server.js doctor --json
 
-      - name: Run full test suite (Golden Eval, Multipolar Search, WCAG & AppSec)
+      - name: Run full Node test suite (Core, FTS5, UX, AppSec & Packaging)
         run: npm test
 
-      - name: Verify Docker image build
-        run: docker build -t deepevil:${{ github.ref_name }} .
+      - name: Production dependency vulnerability audit (fail-closed)
+        run: npm audit --omit=dev --audit-level=high
 
-  publish-release:
-    name: Publish Stable GitHub Release
-    needs: validate-and-test
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
+      - name: Scan for forbidden artifacts, hardcoded LAN IPs & secrets
+        run: |
+          set -euo pipefail
+          if grep -q '"better-sqlite3"' package.json package-lock.json; then
+            echo "ERROR: Forbidden better-sqlite3 dependency detected" >&2
+            exit 1
+          fi
+          if grep -rInE '192\.168\.[0-9]+\.[0-9]+' bin src public catalog packaging Dockerfile docker-compose.yml .env.example | grep -v '192\.168\.0\.0/16'; then
+            echo "ERROR: Hardcoded private LAN IP detected" >&2
+            exit 1
+          fi
+          if grep -rInE '(sk-ant-[A-Za-z0-9_-]{10,}|sk-proj-[A-Za-z0-9_-]{10,}|ghp_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{15,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)' bin src public catalog packaging Dockerfile docker-compose.yml .env.example; then
+            echo "ERROR: Potential secret or private key detected" >&2
+            exit 1
+          fi
+
+      - name: Verify AppImage builder & systemd unit syntax
+        run: |
+          sh -n packaging/appimage/AppRun
+          bash -n packaging/appimage/build-appimage.sh
+          ./packaging/appimage/build-appimage.sh --verify-only
+
+      - name: Validate hardened Docker Compose & Docker image build
+        run: |
+          docker compose config -q
+          docker compose --profile searxng --profile qdrant --profile legacy-ollama config -q
+          docker build -t deepevil:ci-verify .
+
+  validate-rust:
+    name: Rust Tauri v2 Supervisor Check, Clippy, Tests & Cargo Audit
+    runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Package release archive
+      - name: Install Linux WebKitGTK 4.1 & GTK3 headers (pure-Rust ksni DBus tray)
         run: |
-          git archive --format=tar.gz --prefix=deepevil-${{ github.ref_name }}/ -o deepevil-${{ github.ref_name }}.tar.gz HEAD
-          sha256sum deepevil-${{ github.ref_name }}.tar.gz > deepevil-${{ github.ref_name }}.tar.gz.sha256
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libsoup-3.0-dev \
+            pkg-config
 
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+      - name: Setup Rust stable toolchain with Clippy
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # stable
+        with:
+          toolchain: stable
+          components: clippy
+
+      - name: Restore Cargo cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+
+      - name: Check, lint (clippy -D warnings) & test Rust Supervisor
+        run: |
+          cargo check --manifest-path src-tauri/Cargo.toml --locked --all-targets
+          cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
+          cargo test --manifest-path src-tauri/Cargo.toml --locked
+
+      - name: Run cargo-audit vulnerability scan (fail-closed)
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit --file src-tauri/Cargo.lock --deny warnings
+
+  build-desktop:
+    name: Build Tauri v2 Desktop (${{ matrix.platform }})
+    needs:
+      - validate-node
+      - validate-rust
+    permissions:
+      contents: read
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x64
+            os: ubuntu-22.04
+            bundles: deb
+            build_appimage: true
+          - platform: windows-x64
+            os: windows-latest
+            bundles: msi
+            build_appimage: false
+          - platform: macos-arm64
+            os: macos-14
+            bundles: dmg
+            build_appimage: false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Node.js 22.23.5 LTS (node:sqlite + FTS5)
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22.23.5"
+          cache: "npm"
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # stable
+        with:
+          toolchain: stable
+
+      - name: Restore Cargo cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+
+      - name: Install Linux build dependencies (WebKitGTK 4.1 + SquashFS)
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libsoup-3.0-dev \
+            pkg-config \
+            squashfs-tools \
+            libfuse2 \
+            patchelf
+
+      - name: Install Tauri CLI v2
+        run: cargo install tauri-cli --version "^2.0.0" --locked
+
+      - name: Build Tauri v2 bundles (${{ matrix.bundles }})
+        working-directory: src-tauri
+        run: cargo tauri build --bundles "${{ matrix.bundles }}" -- --locked
+
+      - name: Build hardened <= 80 MiB Linux .AppImage & verify SHA-256
+        if: matrix.build_appimage == true
+        shell: bash
+        run: |
+          set -euo pipefail
+          APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
+          APPIMAGETOOL_SHA256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+          APPIMAGETOOL_BIN="${RUNNER_TEMP}/appimagetool"
+          curl -fsSL --proto '=https' --tlsv1.2 "${APPIMAGETOOL_URL}" -o "${APPIMAGETOOL_BIN}"
+          printf '%s  %s\n' "${APPIMAGETOOL_SHA256}" "${APPIMAGETOOL_BIN}" | sha256sum -c -
+          chmod +x "${APPIMAGETOOL_BIN}"
+
+          mkdir -p release-artifacts
+          VERSION="$(printf '%s' "${GITHUB_REF_NAME#v}" | tr -cs 'A-Za-z0-9._-' '-' | sed 's/^-//;s/-$//')"
+          ./packaging/appimage/build-appimage.sh \
+            --skip-cargo-build \
+            --appimagetool "${APPIMAGETOOL_BIN}" \
+            --output "release-artifacts/DeepEvil-${VERSION}-x86_64.AppImage"
+
+      - name: Collect installers, enforce <= 80 MiB cap & generate .sha256 checksums (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-artifacts
+          MAX_BYTES=83886080
+
+          find src-tauri/target/release/bundle -type f \( -name '*.deb' -o -name '*.dmg' \) -exec cp {} release-artifacts/ \;
+          cd release-artifacts
+          for f in *; do
+            [ -f "$f" ] || continue
+            case "$f" in
+              *.sha256) continue ;;
+            esac
+            sz="$(wc -c < "$f" | tr -d ' ')"
+            echo "Artifact ${f}: ${sz} bytes"
+            if [ "${sz}" -gt "${MAX_BYTES}" ]; then
+              echo "ERROR: ${f} (${sz} bytes) exceeds 80 MiB ceiling (${MAX_BYTES} bytes)" >&2
+              exit 1
+            fi
+            if [ ! -f "${f}.sha256" ]; then
+              if command -v sha256sum >/dev/null 2>&1; then
+                sha256sum "$f" > "${f}.sha256"
+              else
+                shasum -a 256 "$f" > "${f}.sha256"
+              fi
+            fi
+          done
+          ls -lh
+
+      - name: Collect Windows .msi, enforce <= 80 MiB cap & generate .sha256 checksums
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path release-artifacts | Out-Null
+          $maxBytes = 83886080
+          Get-ChildItem -Path src-tauri/target/release/bundle -Recurse -Include *.msi | ForEach-Object {
+            Copy-Item $_.FullName -Destination release-artifacts/
+          }
+          Get-ChildItem -Path release-artifacts -File | Where-Object { $_.Extension -ne '.sha256' } | ForEach-Object {
+            Write-Host "Artifact $($_.Name): $($_.Length) bytes"
+            if ($_.Length -gt $maxBytes) {
+              throw "ERROR: $($_.Name) ($($_.Length) bytes) exceeds 80 MiB ceiling ($maxBytes bytes)"
+            }
+            $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            Set-Content -Path "$($_.FullName).sha256" -Value "$hash  $($_.Name)" -NoNewline -Encoding ascii
+            Add-Content -Path "$($_.FullName).sha256" -Value "`n" -NoNewline -Encoding ascii
+          }
+          Get-ChildItem -Path release-artifacts
+
+      - name: Upload platform release artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: deepevil-release-${{ matrix.platform }}
+          path: release-artifacts/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish Signed-Checksum Multi-OS GitHub Release
+    needs:
+      - validate-node
+      - validate-rust
+      - build-desktop
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: deepevil-release-*
+          merge-multiple: true
+          path: release-dist
+
+      - name: Package source tarball & verify unified SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          mkdir -p release-dist
+          TAG="${GITHUB_REF_NAME}"
+          git archive --format=tar.gz --prefix="deepevil-${TAG}/" -o "release-dist/deepevil-${TAG}.tar.gz" HEAD
+          cd release-dist
+          sha256sum "deepevil-${TAG}.tar.gz" > "deepevil-${TAG}.tar.gz.sha256"
+          cat *.sha256 | sort -k2 > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          ls -lh
+
+      - name: Publish GitHub Release with SHA-256 checksums
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           generate_release_notes: true
           prerelease: false
           make_latest: true
           files: |
-            deepevil-${{ github.ref_name }}.tar.gz
-            deepevil-${{ github.ref_name }}.tar.gz.sha256
+            release-dist/*

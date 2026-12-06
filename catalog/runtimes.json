@@ -1,0 +1,153 @@
+{
+  "$schema": "deepevil-runtimes-catalog-v2",
+  "schemaVersion": 2,
+  "updatedAt": "2026-12-06",
+  "allowedReleaseUrlPrefixes": [
+    "https://github.com/ggml-org/llama.cpp/releases/",
+    "https://github.com/lightpanda-io/browser/releases/",
+    "https://github.com/eriktonon/deepevil/releases/"
+  ],
+  "maxExtractedBytes": 536870912,
+  "trustedSystemPaths": {
+    "llama-server": [
+      "/usr/bin/llama-server",
+      "/usr/local/bin/llama-server"
+    ],
+    "lightpanda": [
+      "/usr/bin/lightpanda",
+      "/usr/local/bin/lightpanda"
+    ]
+  },
+  "runtimes": [
+    {
+      "id": "llama-server-linux-x86_64-cpu",
+      "runtime": "llama-server",
+      "platform": "linux-x86_64",
+      "backend": "cpu",
+      "version": "b13029",
+      "archiveType": "tar.gz",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13029/llama-b13029-bin-ubuntu-x64.tar.gz",
+      "sizeBytes": 23817933,
+      "archiveSha256": "5ee3d4fd5372d912e7608556864ca66640d1d61bd5be8739a602f2626f5e5201",
+      "binaryPathInArchive": "llama-b13029/llama-server",
+      "binarySha256": "8c8c10d83bac921d3de6abc8a10cc2dce3b9a6c533661c663c6aa4797014d977"
+    },
+    {
+      "id": "llama-server-linux-x86_64-vulkan",
+      "runtime": "llama-server",
+      "platform": "linux-x86_64",
+      "backend": "vulkan",
+      "version": "b13029",
+      "archiveType": "tar.gz",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13029/llama-b13029-bin-ubuntu-vulkan-x64.tar.gz",
+      "sizeBytes": 36598289,
+      "archiveSha256": "ef2a06a05a4efad5ddcd24103c9b028e2f85be4e119f081c3bc2a388e992a983",
+      "binaryPathInArchive": "llama-b13029/llama-server",
+      "binarySha256": "8c8c10d83bac921d3de6abc8a10cc2dce3b9a6c533661c663c6aa4797014d977"
+    },
+    {
+      "id": "llama-server-linux-x86_64-cuda13",
+      "runtime": "llama-server",
+      "platform": "linux-x86_64",
+      "backend": "cuda",
+      "version": "b13029",
+      "archiveType": "tar.gz",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13029/llama-b13029-bin-ubuntu-cuda-13.5-x64.tar.gz",
+      "sizeBytes": 233885275,
+      "archiveSha256": "30b70d0bf0de7859b334bf998c00aef7f49d0f28447e727730008afef77d81fe",
+      "binaryPathInArchive": "llama-b13029/llama-server",
+      "binarySha256": "47fda7b94a011ca4d73f7e321a78a8510ffadf6466ef8b8d6159986025efb7ed"
+    },
+    {
+      "id": "llama-server-linux-x86_64-cuda",
+      "runtime": "llama-server",
+      "platform": "linux-x86_64",
+      "backend": "cuda",
+      "version": "b13029",
+      "archiveType": "tar.gz",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13029/llama-b13029-bin-ubuntu-cuda-12.8-x64.tar.gz",
+      "sizeBytes": 229951970,
+      "archiveSha256": "0b42ab9914f57f116e77fe9ef47add17561f56a9dbb26ea1b11e0d78745ac829",
+      "binaryPathInArchive": "llama-b13029/llama-server",
+      "binarySha256": "47fda7b94a011ca4d73f7e321a78a8510ffadf6466ef8b8d6159986025efb7ed"
+    },
+    {
+      "id": "llama-server-darwin-arm64-metal",
+      "runtime": "llama-server",
+      "platform": "darwin-arm64",
+      "backend": "metal",
+      "version": "b13029",
+      "archiveType": "tar.gz",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13029/llama-b13029-bin-macos-arm64.tar.gz",
+      "sizeBytes": 17089202,
+      "archiveSha256": "41b1fb14a092b2bc4d8670338b062f23a45bbfcbc4baadbb500773b36aac485f",
+      "binaryPathInArchive": "llama-b13029/llama-server",
+      "binarySha256": "4f93ed7028b726f0df2db407d81621d939c7afff92625abd48ae1bba8f74bed6"
+    },
+    {
+      "id": "llama-server-win32-x86_64-cpu",
+      "runtime": "llama-server",
+      "platform": "win32-x86_64",
+      "backend": "cpu",
+      "version": "b13029",
+      "archiveType": "zip",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13029/llama-b13029-bin-win-cpu-x64.zip",
+      "sizeBytes": 25631273,
+      "archiveSha256": "00621ea2cae203cc70867d001d800ae1dadbbf047fb46a857732514bbab58501",
+      "binaryPathInArchive": "llama-server.exe",
+      "binarySha256": "e8be17b94d722cb8fd1580d6c6e2ad79ef1a5e9f4290285e410416de09aa3640"
+    },
+    {
+      "id": "llama-server-win32-x86_64-vulkan",
+      "runtime": "llama-server",
+      "platform": "win32-x86_64",
+      "backend": "vulkan",
+      "version": "b13029",
+      "archiveType": "zip",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13029/llama-b13029-bin-win-vulkan-x64.zip",
+      "sizeBytes": 38682223,
+      "archiveSha256": "691fdff692b3c960f94c4fec56fe482d03ab7e1a7df7fe0d1fbe5d438131f36f",
+      "binaryPathInArchive": "llama-server.exe",
+      "binarySha256": "e8be17b94d722cb8fd1580d6c6e2ad79ef1a5e9f4290285e410416de09aa3640"
+    },
+    {
+      "id": "lightpanda-linux-x86_64",
+      "runtime": "lightpanda",
+      "platform": "linux-x86_64",
+      "backend": "native",
+      "version": "1.0.7",
+      "archiveType": "raw",
+      "url": "https://github.com/lightpanda-io/browser/releases/download/1.0.7/lightpanda-x86_64-linux",
+      "sizeBytes": 77473096,
+      "archiveSha256": "955491863b0eec8c92a2093697205d331a8944174965ba3f772c67492e3a4d16",
+      "binaryPathInArchive": "lightpanda",
+      "binarySha256": "955491863b0eec8c92a2093697205d331a8944174965ba3f772c67492e3a4d16"
+    },
+    {
+      "id": "lightpanda-linux-aarch64",
+      "runtime": "lightpanda",
+      "platform": "linux-aarch64",
+      "backend": "native",
+      "version": "1.0.7",
+      "archiveType": "raw",
+      "url": "https://github.com/lightpanda-io/browser/releases/download/1.0.7/lightpanda-aarch64-linux",
+      "sizeBytes": 74813512,
+      "archiveSha256": "ab128c4ee3e4892781be117f0c1efe7ba00b71922fd12e507568ab4f48610511",
+      "binaryPathInArchive": "lightpanda",
+      "binarySha256": "ab128c4ee3e4892781be117f0c1efe7ba00b71922fd12e507568ab4f48610511"
+    },
+    {
+      "id": "lightpanda-darwin-arm64",
+      "runtime": "lightpanda",
+      "platform": "darwin-arm64",
+      "backend": "native",
+      "version": "1.0.7",
+      "archiveType": "raw",
+      "url": "https://github.com/lightpanda-io/browser/releases/download/1.0.7/lightpanda-aarch64-macos",
+      "sizeBytes": 91824616,
+      "archiveSha256": "5dd68481f143d373bde21e1d7c567b39e36d962ed8acddf95f6992cfceafbbbc",
+      "binaryPathInArchive": "lightpanda",
+      "binarySha256": "5dd68481f143d373bde21e1d7c567b39e36d962ed8acddf95f6992cfceafbbbc"
+    }
+  ]
+}
