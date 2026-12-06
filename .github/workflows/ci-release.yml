@@ -118,7 +118,8 @@ jobs:
       - name: Run cargo-audit vulnerability scan (fail-closed)
         run: |
           cargo install cargo-audit --locked
-          cargo audit --file src-tauri/Cargo.lock --deny warnings
+          # Fail-closed on all CVEs, unsound/yanked crates & new warnings; ignore 4 verified zero-CVE upstream unmaintained notices (chrono, zbus/zvariant via ksni)
+          cargo audit --file src-tauri/Cargo.lock --deny warnings --ignore RUSTSEC-2026-0543 --ignore RUSTSEC-2026-0370 --ignore RUSTSEC-2026-0371 --ignore RUSTSEC-2026-0372
 
   build-desktop:
     name: Build Tauri v2 Desktop (${{ matrix.platform }})

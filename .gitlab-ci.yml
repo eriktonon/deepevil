@@ -95,7 +95,8 @@ security_rust_audit:
   before_script:
     - cargo install cargo-audit --locked
   script:
-    - cargo audit --file src-tauri/Cargo.lock --deny warnings
+    # Fail-closed on all CVEs, unsound/yanked crates & new warnings; ignore 4 verified zero-CVE upstream unmaintained notices (chrono, zbus/zvariant via ksni)
+    - cargo audit --file src-tauri/Cargo.lock --deny warnings --ignore RUSTSEC-2026-0543 --ignore RUSTSEC-2026-0370 --ignore RUSTSEC-2026-0371 --ignore RUSTSEC-2026-0372
 
 build_container:
   stage: build

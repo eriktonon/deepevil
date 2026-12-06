@@ -188,26 +188,33 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn canary_fails_when_proxy_returns_407_and_passes_only_on_403_ssrf_block() {
+        use base64::Engine;
         use std::os::unix::fs::PermissionsExt;
         use tempfile::TempDir;
 
         let token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
         let proxy = EgressProxyHandle::start(token.into()).await.unwrap();
+        let expected_creds = format!("deepevil:{token}");
+        let auth_b64 = base64::engine::general_purpose::STANDARD.encode(&expected_creds);
 
         let tmp = TempDir::new().unwrap();
         let fake_lp = tmp.path().join("fake-lightpanda.sh");
 
         // Script 1: sends an unauthenticated request to HTTP_PROXY (triggers 407, NOT 403)
+        // Uses bash /dev/tcp built-in so the Rust unit test has zero external runtime deps in CI.
         std::fs::write(
             &fake_lp,
-            "#!/usr/bin/node\n\
-             const net = require('node:net');\n\
-             const u = new URL(process.env.HTTP_PROXY);\n\
-             const s = net.connect(Number(u.port), u.hostname, () => {\n\
-               s.write('GET http://127.0.0.1:80/canary HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\n\\r\\n');\n\
-             });\n\
-             s.on('data', () => { s.end(); process.exit(1); });\n\
-             setTimeout(() => process.exit(1), 1500);\n",
+            "#!/bin/bash\n\
+             set -eu\n\
+             proxy=\"${HTTP_PROXY#http://}\"\n\
+             proxy=\"${proxy#*@}\"\n\
+             proxy=\"${proxy%%/*}\"\n\
+             port=\"${proxy##*:}\"\n\
+             exec 3<>\"/dev/tcp/127.0.0.1/${port}\"\n\
+             printf 'GET http://127.0.0.1:80/canary HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\n\\r\\n' >&3\n\
+             read -r -t 2 _ <&3 || true\n\
+             exec 3>&-\n\
+             exit 1\n",
         )
         .unwrap();
         std::fs::set_permissions(&fake_lp, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -229,20 +236,23 @@ mod tests {
 
         // Script 2: authenticates with Proxy-Authorization and targets the canary URL (triggers 403)
         let fake_lp_ok = tmp.path().join("fake-lightpanda-ok.sh");
-        std::fs::write(
-            &fake_lp_ok,
-            "#!/usr/bin/node\n\
-             const net = require('node:net');\n\
-             const u = new URL(process.env.HTTP_PROXY);\n\
-             const auth = Buffer.from(`${decodeURIComponent(u.username)}:${decodeURIComponent(u.password)}`).toString('base64');\n\
-             const target = process.argv[process.argv.length - 1];\n\
-             const s = net.connect(Number(u.port), u.hostname, () => {\n\
-               s.write(`GET ${target} HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nProxy-Authorization: Basic ${auth}\\r\\n\\r\\n`);\n\
-             });\n\
-             s.on('data', () => { s.end(); process.exit(1); });\n\
-             setTimeout(() => process.exit(1), 1500);\n",
-        )
-        .unwrap();
+        let script_ok = format!(
+            "#!/bin/bash\n\
+             set -eu\n\
+             proxy=\"${{HTTP_PROXY#http://}}\"\n\
+             creds=\"${{proxy%%@*}}\"\n\
+             hostport=\"${{proxy#*@}}\"\n\
+             hostport=\"${{hostport%%/*}}\"\n\
+             port=\"${{hostport##*:}}\"\n\
+             target=\"${{!#}}\"\n\
+             [ \"${{creds}}\" = \"{expected_creds}\" ] || exit 2\n\
+             exec 3<>\"/dev/tcp/127.0.0.1/${{port}}\"\n\
+             printf 'GET %s HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nProxy-Authorization: Basic %s\\r\\n\\r\\n' \"${{target}}\" \"{auth_b64}\" >&3\n\
+             read -r -t 2 _ <&3 || true\n\
+             exec 3>&-\n\
+             exit 1\n"
+        );
+        std::fs::write(&fake_lp_ok, script_ok).unwrap();
         std::fs::set_permissions(&fake_lp_ok, std::fs::Permissions::from_mode(0o700)).unwrap();
 
         verify_lightpanda_egress_canary(

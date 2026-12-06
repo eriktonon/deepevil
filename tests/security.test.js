@@ -912,6 +912,7 @@ test('BTM /health executa sondas reais de SQLite, Ollama e Qdrant (200 ok / 200 
   const dbOk = createDatabase(':memory:');
   const appOk = createApp({
     db: dbOk,
+    env: { LLM_PROVIDER: 'ollama' },
     qdrant: createNoopQdrant({
       checkHealth: async () => ({ online: true, collection: 'deepevil_conversations_v2', vectorSize: 1024 })
     }),
@@ -938,6 +939,7 @@ test('BTM /health executa sondas reais de SQLite, Ollama e Qdrant (200 ok / 200 
   const dbDeg = createDatabase(':memory:');
   const appDeg = createApp({
     db: dbDeg,
+    env: { LLM_PROVIDER: 'ollama' },
     qdrant: createNoopQdrant({
       checkHealth: async () => ({ online: false })
     }),
@@ -969,6 +971,7 @@ test('BTM /health executa sondas reais de SQLite, Ollama e Qdrant (200 ok / 200 
   };
   const appDown = createApp({
     db: brokenDb,
+    env: { LLM_PROVIDER: 'ollama' },
     qdrant: createNoopQdrant(),
     checkOllamaFn: async () => ({ online: true, version: '0.6.5', latencyMs: 1 })
   });
