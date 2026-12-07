@@ -348,7 +348,7 @@ function buildSanitizedSettingsPayload(appConfig, runtimeEnv, extra = {}) {
  * - Rejeita qualquer tentativa de mutar campos privilegiados (modelsDir, ollamaBaseUrl,
  *   qdrantUrl, provider, apiKey, etc.) via HTTP com HTTP 403 ERR_SETTINGS_PRIVILEGED_FIELD_FORBIDDEN;
  * - Permite exclusivamente a allowlist não-privilegiada:
- *   ui.language, ui.defaultFocus, ui.defaultScope, ui.minimizeToTray,
+ *   ui.language, ui.defaultFocus, ui.defaultScope, ui.minimizeToTray, ui.externalBrowserMode,
  *   llm.idleUnloadSecs, extraction.lightpandaEnabled, memory.qdrantEnabled.
  */
 function validateAndApplySettingsPatch(currentConfig, rawPatch) {
@@ -459,7 +459,16 @@ function validateAndApplySettingsPatch(currentConfig, rawPatch) {
         }
         next.ui.language = canonical;
       } else if (dotted === 'ui.defaultFocus') {
-        const cleanFocus = String(val || '').trim().toLowerCase();
+        if (typeof val !== 'string') {
+          return {
+            ok: false,
+            statusCode: 400,
+            code: 'ERR_SETTINGS_INVALID_VALUE',
+            field: dotted,
+            error: `Modo de foco inválido em "${dotted}".`
+          };
+        }
+        const cleanFocus = val.trim().toLowerCase();
         if (!Object.prototype.hasOwnProperty.call(FOCUS_MODES, cleanFocus)) {
           return {
             ok: false,
@@ -471,7 +480,16 @@ function validateAndApplySettingsPatch(currentConfig, rawPatch) {
         }
         next.ui.defaultFocus = cleanFocus;
       } else if (dotted === 'ui.defaultScope') {
-        const cleanScope = String(val || '').trim().toLowerCase();
+        if (typeof val !== 'string') {
+          return {
+            ok: false,
+            statusCode: 400,
+            code: 'ERR_SETTINGS_INVALID_VALUE',
+            field: dotted,
+            error: `Escopo inválido em "${dotted}".`
+          };
+        }
+        const cleanScope = val.trim().toLowerCase();
         if (!['global', 'external', 'brazil'].includes(cleanScope)) {
           return {
             ok: false,
@@ -493,6 +511,27 @@ function validateAndApplySettingsPatch(currentConfig, rawPatch) {
           };
         }
         next.ui.minimizeToTray = val;
+      } else if (dotted === 'ui.externalBrowserMode') {
+        if (typeof val !== 'string') {
+          return {
+            ok: false,
+            statusCode: 400,
+            code: 'ERR_SETTINGS_INVALID_VALUE',
+            field: dotted,
+            error: `Modo de navegador externo inválido em "${dotted}".`
+          };
+        }
+        const cleanMode = val.trim().toLowerCase();
+        if (!['app_window', 'system', 'builtin'].includes(cleanMode)) {
+          return {
+            ok: false,
+            statusCode: 400,
+            code: 'ERR_SETTINGS_INVALID_VALUE',
+            field: dotted,
+            error: `Modo de navegador externo inválido em "${dotted}".`
+          };
+        }
+        next.ui.externalBrowserMode = cleanMode;
       } else if (dotted === 'llm.idleUnloadSecs') {
         const num = typeof val === 'number' ? val : Number.NaN;
         if (!Number.isInteger(num) || (num !== 0 && (num < 30 || num > 86400))) {
@@ -1311,6 +1350,7 @@ function createApp(options = {}) {
         return;
       }
 
+      refreshConfigIfDiskChanged();
       const validation = validateAndApplySettingsPatch(appConfig, req.body);
       if (!validation.ok) {
         res.status(validation.statusCode).json({

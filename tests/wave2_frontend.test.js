@@ -347,6 +347,7 @@ test('W2-FE-03: GET /api/settings mascara segredos e PATCH /api/settings persist
         language: 'en',
         defaultFocus: 'secops',
         defaultScope: 'external',
+        externalBrowserMode: 'system',
         minimizeToTray: false
       },
       llm: {
@@ -370,6 +371,7 @@ test('W2-FE-03: GET /api/settings mascara segredos e PATCH /api/settings persist
     assert.equal(patchJson.settings.ui.language, 'en');
     assert.equal(patchJson.settings.ui.defaultFocus, 'secops');
     assert.equal(patchJson.settings.ui.defaultScope, 'external');
+    assert.equal(patchJson.settings.ui.externalBrowserMode, 'system');
     assert.equal(patchJson.settings.ui.minimizeToTray, false);
     assert.equal(patchJson.settings.llm.idleUnloadSecs, 600);
     assert.equal(patchJson.settings.extraction.lightpandaEnabled, false);
@@ -418,6 +420,8 @@ test('W2-FE-03: GET /api/settings mascara segredos e PATCH /api/settings persist
       { ui: { language: 'klingon' } },
       { llm: { idleUnloadSecs: 10 } },
       { ui: { minimizeToTray: 'true' } },
+      { ui: { externalBrowserMode: 'exec-shell' } },
+      { ui: { externalBrowserMode: ['system'] } },
       { unknownSection: { a: 1 } }
     ]) {
       const res = await fetch(`${baseUrl}/api/settings`, {
@@ -512,6 +516,7 @@ test('W2-FE-04: SSR hardened (CSP sem unsafe-inline, htmx-config, hx-disable, if
     assert.match(html, /id="setting-llm-idleUnloadSecs"/);
     assert.match(html, /id="setting-extraction-lightpandaEnabled"/);
     assert.match(html, /id="setting-memory-qdrantEnabled"/);
+    assert.match(html, /id="setting-ui-externalBrowserMode"/);
     assert.match(html, /id="setting-ui-minimizeToTray"/);
   } finally {
     server.close();

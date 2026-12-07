@@ -308,10 +308,16 @@ async fn unload_llm_now(app: AppHandle, state: State<'_, AppState>) -> AppResult
 #[tauri::command]
 async fn open_auxiliary_reader_window(
     app: AppHandle,
+    state: State<'_, AppState>,
     url: String,
     title: String,
 ) -> AppResult<String> {
-    windows::open_auxiliary_reader_window(&app, &url, &title).await
+    let browser_mode = {
+        let cfg = state.config.lock().await;
+        cfg.ui.external_browser_mode.clone()
+    };
+    windows::open_auxiliary_reader_window(&app, &url, &title, &browser_mode, &state.paths.cache_dir)
+        .await
 }
 
 #[tauri::command]
@@ -397,6 +403,7 @@ pub fn run() {
     };
 
     let config = read_config(&paths.config_path).unwrap_or_default();
+    windows::cleanup_stale_aux_browser_profiles(&paths.cache_dir, false);
     let downloader = match DownloadManager::new(DownloaderEndpoints::default()) {
         Ok(d) => d,
         Err(e) => {
@@ -461,7 +468,13 @@ pub fn run() {
                     let h = nav_handle.clone();
                     let target = url.to_string();
                     tauri::async_runtime::spawn(async move {
-                        let _ = windows::open_auxiliary_reader_window(&h, &target, "").await;
+                        let state = h.state::<AppState>();
+                        let mode = state.config.lock().await.ui.external_browser_mode.clone();
+                        let cache_dir = state.paths.cache_dir.clone();
+                        let _ = windows::open_auxiliary_reader_window(
+                            &h, &target, "", &mode, &cache_dir,
+                        )
+                        .await;
                     });
                 } else {
                     tracing::debug!(
@@ -477,7 +490,13 @@ pub fn run() {
                     let h = new_win_handle.clone();
                     let target = url.to_string();
                     tauri::async_runtime::spawn(async move {
-                        let _ = windows::open_auxiliary_reader_window(&h, &target, "").await;
+                        let state = h.state::<AppState>();
+                        let mode = state.config.lock().await.ui.external_browser_mode.clone();
+                        let cache_dir = state.paths.cache_dir.clone();
+                        let _ = windows::open_auxiliary_reader_window(
+                            &h, &target, "", &mode, &cache_dir,
+                        )
+                        .await;
                     });
                 }
                 NewWindowResponse::Deny
@@ -669,6 +688,7 @@ pub fn run() {
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
             let state = app_handle.state::<AppState>();
+            windows::cleanup_stale_aux_browser_profiles(&state.paths.cache_dir, true);
             tauri::async_runtime::block_on(async {
                 if let Some(handle) = state.tray_handle.lock().await.take() {
                     handle.shutdown().await;

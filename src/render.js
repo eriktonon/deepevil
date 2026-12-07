@@ -1790,6 +1790,15 @@ function renderSettingsModal(uiLang = DEFAULT_UI_LANG) {
               </div>
             </div>
 
+            <div class="settings-field">
+              <label for="setting-ui-externalBrowserMode" class="settings-label">${escapeHtml(t(lang, 'settings_ext_browser'))}</label>
+              <select id="setting-ui-externalBrowserMode" name="ui.externalBrowserMode" class="settings-select">
+                <option value="app_window">${escapeHtml(t(lang, 'settings_ext_browser_app'))}</option>
+                <option value="system">${escapeHtml(t(lang, 'settings_ext_browser_system'))}</option>
+                <option value="builtin">${escapeHtml(t(lang, 'settings_ext_browser_builtin'))}</option>
+              </select>
+            </div>
+
             <label class="settings-toggle-row" for="setting-ui-minimizeToTray">
               <span class="settings-toggle-copy">
                 <span class="settings-toggle-title">${escapeHtml(t(lang, 'settings_tray_title'))}</span>

@@ -2962,13 +2962,37 @@
     }
   }
 
+  let openingAuxiliaryReader = false;
+
   async function handleOpenAuxiliaryReaderWindow() {
     if (!activeReaderSource || !activeReaderSource.url || activeReaderSource.url === '#') return;
-    const bridge = getDesktopBridge();
-    if (bridge) {
-      await bridge.openAuxiliaryReaderWindow(activeReaderSource.url, activeReaderSource.title);
-    } else {
-      window.open(activeReaderSource.url, '_blank', 'noopener,noreferrer');
+    if (openingAuxiliaryReader) return;
+    openingAuxiliaryReader = true;
+    const btn = document.getElementById('reader-open-external-btn');
+    const statusEl = document.getElementById('reader-status');
+    if (btn) btn.disabled = true;
+    try {
+      const bridge = getDesktopBridge();
+      if (bridge) {
+        const res = await bridge.openAuxiliaryReaderWindow(activeReaderSource.url, activeReaderSource.title);
+        if (res && res.ok === false && statusEl) {
+          statusEl.textContent = t('reader_open_error', { error: res.error || 'blocked' });
+          statusEl.hidden = false;
+        }
+      } else {
+        window.open(activeReaderSource.url, '_blank', 'noopener,noreferrer');
+      }
+    } catch (err) {
+      if (statusEl) {
+        const msg = (err && (err.message || err.error)) || String(err || 'error');
+        statusEl.textContent = t('reader_open_error', { error: msg });
+        statusEl.hidden = false;
+      }
+    } finally {
+      window.setTimeout(() => {
+        openingAuxiliaryReader = false;
+        if (btn) btn.disabled = false;
+      }, 350);
     }
   }
 
@@ -3150,6 +3174,7 @@
       const langEl = document.getElementById('setting-ui-language');
       const focusEl = document.getElementById('setting-ui-defaultFocus');
       const scopeEl = document.getElementById('setting-ui-defaultScope');
+      const extBrowserEl = document.getElementById('setting-ui-externalBrowserMode');
       const trayEl = document.getElementById('setting-ui-minimizeToTray');
       const idleEl = document.getElementById('setting-llm-idleUnloadSecs');
       const lpEl = document.getElementById('setting-extraction-lightpandaEnabled');
@@ -3158,6 +3183,12 @@
       if (langEl && cfg.ui && cfg.ui.language) langEl.value = cfg.ui.language;
       if (focusEl && cfg.ui && cfg.ui.defaultFocus) focusEl.value = cfg.ui.defaultFocus;
       if (scopeEl && cfg.ui && cfg.ui.defaultScope) scopeEl.value = cfg.ui.defaultScope;
+      if (extBrowserEl && cfg.ui) {
+        const modeVal = String(cfg.ui.externalBrowserMode || 'app_window');
+        if (Array.from(extBrowserEl.options).some((o) => o.value === modeVal)) {
+          extBrowserEl.value = modeVal;
+        }
+      }
       if (trayEl && cfg.ui) trayEl.checked = Boolean(cfg.ui.minimizeToTray);
       if (idleEl && cfg.llm && cfg.llm.idleUnloadSecs !== undefined) {
         const strVal = String(cfg.llm.idleUnloadSecs);
@@ -3257,6 +3288,7 @@
       const langVal = document.getElementById('setting-ui-language')?.value || prevUiLang || 'en';
       const focusVal = document.getElementById('setting-ui-defaultFocus')?.value || 'web';
       const scopeVal = document.getElementById('setting-ui-defaultScope')?.value || 'global';
+      const extBrowserVal = document.getElementById('setting-ui-externalBrowserMode')?.value || 'app_window';
       const trayVal = Boolean(document.getElementById('setting-ui-minimizeToTray')?.checked);
       const idleVal = Number.parseInt(document.getElementById('setting-llm-idleUnloadSecs')?.value || '300', 10);
       const lpVal = Boolean(document.getElementById('setting-extraction-lightpandaEnabled')?.checked);
@@ -3267,6 +3299,7 @@
           language: langVal,
           defaultFocus: focusVal,
           defaultScope: scopeVal,
+          externalBrowserMode: extBrowserVal,
           minimizeToTray: trayVal
         },
         llm: {

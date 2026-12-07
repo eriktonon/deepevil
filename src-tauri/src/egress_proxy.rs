@@ -15,6 +15,7 @@ use crate::error::{AppError, AppResult};
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+const DNS_LOOKUP_TIMEOUT: Duration = Duration::from_secs(3);
 
 const FORBIDDEN_HOSTNAMES: &[&str] = &[
     "localhost",
@@ -209,7 +210,13 @@ pub fn is_public_global_ipv6(ip: Ipv6Addr) -> bool {
         return false;
     }
 
-    true
+    // Documentation 3fff::/20 (RFC 9637)
+    if w[0] == 0x3fff && (w[1] & 0xf000) == 0x0000 {
+        return false;
+    }
+
+    // Strict Global Unicast allowlist 2000::/3 (blocks unallocated/reserved space such as 5f00::/16)
+    (w[0] & 0xe000) == 0x2000
 }
 
 pub fn is_public_global_ip(ip: IpAddr) -> bool {
@@ -288,8 +295,19 @@ pub async fn resolve_and_pin_public_addr(host: &str, port: u16) -> AppResult<Soc
         return Ok(SocketAddr::new(ip, port));
     }
 
-    let addrs: Vec<SocketAddr> = tokio::net::lookup_host((clean_host.as_str(), port))
-        .await
+    let lookup = tokio::time::timeout(
+        DNS_LOOKUP_TIMEOUT,
+        tokio::net::lookup_host((clean_host.as_str(), port)),
+    )
+    .await
+    .map_err(|_| {
+        AppError::SsrfBlocked(format!(
+            "DNS resolution timed out after {}s for {clean_host}",
+            DNS_LOOKUP_TIMEOUT.as_secs()
+        ))
+    })?;
+
+    let addrs: Vec<SocketAddr> = lookup
         .map_err(|e| AppError::SsrfBlocked(format!("DNS resolution failed for {clean_host}: {e}")))?
         .collect();
 

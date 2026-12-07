@@ -144,10 +144,46 @@ impl Default for MemoryConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct UiConfig {
+    #[serde(default = "detect_system_ui_language")]
     pub language: String,
+    #[serde(default = "default_ui_focus")]
     pub default_focus: String,
+    #[serde(default = "default_ui_scope")]
     pub default_scope: String,
+    #[serde(default = "default_minimize_to_tray")]
     pub minimize_to_tray: bool,
+    #[serde(default = "default_external_browser_mode")]
+    pub external_browser_mode: String,
+}
+
+fn default_ui_focus() -> String {
+    "web".to_string()
+}
+
+fn default_ui_scope() -> String {
+    "global".to_string()
+}
+
+fn default_minimize_to_tray() -> bool {
+    true
+}
+
+pub fn default_external_browser_mode() -> String {
+    "app_window".to_string()
+}
+
+/// Canonicalizes `ui.externalBrowserMode` into one of `"app_window"`, `"system"`, or `"builtin"`.
+pub fn normalize_external_browser_mode(raw: &str) -> Option<&'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 32 || trimmed.chars().any(|c| c.is_control()) {
+        return None;
+    }
+    match trimmed.to_ascii_lowercase().as_str() {
+        "app_window" | "app-window" | "app" => Some("app_window"),
+        "system" | "default" => Some("system"),
+        "builtin" | "webview" => Some("builtin"),
+        _ => None,
+    }
 }
 
 /// Canonicalizes a UI/synthesis locale code into one of the 9 supported DeepEvil locales.
@@ -214,9 +250,10 @@ impl Default for UiConfig {
     fn default() -> Self {
         Self {
             language: detect_system_ui_language(),
-            default_focus: "web".to_string(),
-            default_scope: "global".to_string(),
-            minimize_to_tray: true,
+            default_focus: default_ui_focus(),
+            default_scope: default_ui_scope(),
+            minimize_to_tray: default_minimize_to_tray(),
+            external_browser_mode: default_external_browser_mode(),
         }
     }
 }
@@ -312,6 +349,7 @@ pub struct UiConfigPatch {
     pub default_focus: Option<String>,
     pub default_scope: Option<String>,
     pub minimize_to_tray: Option<bool>,
+    pub external_browser_mode: Option<String>,
 }
 
 /// Partial update payload accepted by the `save_settings` Tauri IPC command.
@@ -1106,7 +1144,10 @@ pub fn validate_and_apply_patch(
         }
         if let Some(scope) = ui.default_scope {
             let clean = scope.trim().to_ascii_lowercase();
-            if !matches!(clean.as_str(), "global" | "br" | "us" | "local") {
+            if !matches!(
+                clean.as_str(),
+                "global" | "external" | "brazil" | "br" | "us" | "local"
+            ) {
                 return Err(AppError::InvalidConfig(format!(
                     "Invalid defaultScope: {clean}"
                 )));
@@ -1115,6 +1156,15 @@ pub fn validate_and_apply_patch(
         }
         if let Some(tray) = ui.minimize_to_tray {
             next.ui.minimize_to_tray = tray;
+        }
+        if let Some(browser_mode) = ui.external_browser_mode {
+            let Some(canonical) = normalize_external_browser_mode(&browser_mode) else {
+                return Err(AppError::InvalidConfig(format!(
+                    "Invalid externalBrowserMode: {}",
+                    browser_mode.trim()
+                )));
+            };
+            next.ui.external_browser_mode = canonical.to_string();
         }
     }
 
@@ -1302,5 +1352,60 @@ mod tests {
         assert_eq!(normalize_ui_language("ru_RU"), Some("ru"));
         assert_eq!(normalize_ui_language("xx-INVALID"), None);
         assert_eq!(normalize_ui_language(""), None);
+    }
+
+    #[test]
+    fn external_browser_mode_defaults_validates_and_deserializes_legacy_v2_config() {
+        assert_eq!(UiConfig::default().external_browser_mode, "app_window");
+        assert_eq!(normalize_external_browser_mode("app_window"), Some("app_window"));
+        assert_eq!(normalize_external_browser_mode("SYSTEM"), Some("system"));
+        assert_eq!(normalize_external_browser_mode("builtin"), Some("builtin"));
+        assert_eq!(normalize_external_browser_mode("evil-cmd"), None);
+        assert_eq!(normalize_external_browser_mode(""), None);
+
+        // Legacy v2.0.0 config.json without `externalBrowserMode` MUST preserve user fields
+        let legacy_json = r#"{
+            "$schema": "deepevil-config-v2",
+            "schemaVersion": 2,
+            "onboardingCompleted": true,
+            "ui": {
+                "language": "pt-BR",
+                "defaultFocus": "code",
+                "defaultScope": "global",
+                "minimizeToTray": false
+            }
+        }"#;
+        let parsed: AppConfig = serde_json::from_str(legacy_json).expect("legacy config should parse");
+        assert!(parsed.onboarding_completed);
+        assert_eq!(parsed.ui.language, "pt-BR");
+        assert_eq!(parsed.ui.default_focus, "code");
+        assert!(!parsed.ui.minimize_to_tray);
+        assert_eq!(parsed.ui.external_browser_mode, "app_window");
+
+        // Patching valid & invalid modes
+        let fake_home = TempDir::new().expect("temp home");
+        let patch_ok = AppConfigPatch {
+            ui: Some(UiConfigPatch {
+                external_browser_mode: Some("system".to_string()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let updated = validate_and_apply_patch(&parsed, patch_ok, fake_home.path()).unwrap();
+        assert_eq!(updated.ui.external_browser_mode, "system");
+
+        let patch_bad = AppConfigPatch {
+            ui: Some(UiConfigPatch {
+                external_browser_mode: Some("bash -c evil".to_string()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            validate_and_apply_patch(&updated, patch_bad, fake_home.path())
+                .unwrap_err()
+                .code(),
+            "ERR_INVALID_CONFIG"
+        );
     }
 }

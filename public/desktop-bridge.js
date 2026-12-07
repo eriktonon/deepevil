@@ -364,7 +364,7 @@
           return {
             ok: false,
             code: 'ERR_INVALID_URL',
-            error: 'Apenas URLs públicas http:// ou https:// podem ser abertas.'
+            error: tBridge('reader_invalid_url', 'Only public http:// or https:// URLs can be opened.')
           };
         }
         if (isDesktop()) {
@@ -377,7 +377,11 @@
           win.open(safeUrl, '_blank', 'noopener,noreferrer');
           return { ok: true, mode: 'web-tab', url: safeUrl };
         }
-        return { ok: false, code: 'ERR_WINDOW_OPEN_UNAVAILABLE', error: 'Janela do navegador indisponível.' };
+        return {
+          ok: false,
+          code: 'ERR_WINDOW_OPEN_UNAVAILABLE',
+          error: tBridge('reader_window_unavailable', 'Browser window unavailable.')
+        };
       },
 
       async readSettings() {

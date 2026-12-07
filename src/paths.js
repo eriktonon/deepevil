@@ -44,7 +44,8 @@ const DEFAULT_CONFIG = Object.freeze({
     language: DEFAULT_UI_LANG,
     defaultFocus: 'web',
     defaultScope: 'global',
-    minimizeToTray: true
+    minimizeToTray: true,
+    externalBrowserMode: 'app_window'
   })
 });
 
