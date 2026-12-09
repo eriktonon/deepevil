@@ -5,6 +5,7 @@
   "allowedReleaseUrlPrefixes": [
     "https://github.com/ggml-org/llama.cpp/releases/",
     "https://github.com/lightpanda-io/browser/releases/",
+    "https://github.com/preceptor-os/deepevil/releases/",
     "https://github.com/eriktonon/deepevil/releases/"
   ],
   "maxExtractedBytes": 536870912,

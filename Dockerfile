@@ -20,7 +20,7 @@ LABEL org.opencontainers.image.title="DeepEvil v2.0.0" \
       org.opencontainers.image.version="2.0.0" \
       org.opencontainers.image.authors="Erik Tonon" \
       org.opencontainers.image.licenses="Apache-2.0" \
-      org.opencontainers.image.source="https://github.com/eriktonon/deepevil"
+      org.opencontainers.image.source="https://github.com/preceptor-os/deepevil"
 
 WORKDIR /app
 

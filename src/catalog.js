@@ -15,6 +15,7 @@ const SOVEREIGN_MODEL_ID_RE = /^eriktonon\/[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?:
 const ALLOWED_RUNTIME_URL_PREFIXES = Object.freeze([
   'https://github.com/ggml-org/llama.cpp/releases/',
   'https://github.com/lightpanda-io/browser/releases/',
+  'https://github.com/preceptor-os/deepevil/releases/',
   'https://github.com/eriktonon/deepevil/releases/'
 ]);
 

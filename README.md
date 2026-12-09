@@ -1,6 +1,6 @@
 # DeepEvil v2.0.0: Sovereign Desktop AI Research Engine
 
-[![Version: v2.0.0](https://img.shields.io/badge/Version-v2.0.0-141418?style=for-the-badge&labelColor=0a0a0c&color=c99e56)](https://github.com/eriktonon/deepevil/releases/tag/v2.0.0)
+[![Version: v2.0.0](https://img.shields.io/badge/Version-v2.0.0-141418?style=for-the-badge&labelColor=0a0a0c&color=c99e56)](https://github.com/preceptor-os/deepevil/releases/tag/v2.0.0)
 [![Desktop: Tauri v2 + Rust](https://img.shields.io/badge/Desktop-Tauri_v2_%2B_Rust-1b1b21?style=for-the-badge&labelColor=0a0a0c&color=7da4e0)](./src-tauri)
 [![Tests: 135/135 Passing](https://img.shields.io/badge/Tests-135%2F135_Passing-141418?style=for-the-badge&labelColor=0a0a0c&color=69b385)](./tests)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-141418?style=for-the-badge&labelColor=0a0a0c&color=de7368)](./LICENSE)
@@ -74,7 +74,7 @@ Official `llama-server` (`b13029`) and `lightpanda` (`1.0.7`) runtime packs are 
 ## Installation & Quick Start
 
 ### Option 1: Prebuilt Multi-OS Releases
-Download verified installers and checksums from [GitHub Releases (`v2.0.0`)](https://github.com/eriktonon/deepevil/releases/tag/v2.0.0):
+Download verified installers and checksums from [GitHub Releases (`v2.0.0`)](https://github.com/preceptor-os/deepevil/releases/tag/v2.0.0):
 
 | Platform | Artifact | Notes |
 | :--- | :--- | :--- |
@@ -100,7 +100,7 @@ chmod +x DeepEvil-2.0.0-x86_64.AppImage
 - Linux system libraries: `webkit2gtk-4.1`, `gtk3`, `libsoup3`, `pkgconf`
 
 ```bash
-git clone https://github.com/eriktonon/deepevil.git
+git clone https://github.com/preceptor-os/deepevil.git
 cd deepevil
 npm ci --ignore-scripts
 

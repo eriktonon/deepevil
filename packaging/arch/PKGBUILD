@@ -6,7 +6,7 @@ pkgver=2.0.0
 pkgrel=1
 pkgdesc='DeepEvil v2.0 — Sovereign Installable AI Research Engine & Desktop App'
 arch=('x86_64')
-url='https://github.com/eriktonon/deepevil'
+url='https://github.com/preceptor-os/deepevil'
 license=('Apache-2.0')
 depends=(
   'nodejs>=22.5'
@@ -27,7 +27,7 @@ makedepends=(
 )
 options=('!lto')
 source=(
-  "${pkgname}-${pkgver}.tar.gz::https://github.com/eriktonon/${pkgname}/archive/refs/tags/v${pkgver}.tar.gz"
+  "${pkgname}-${pkgver}.tar.gz::https://github.com/preceptor-os/${pkgname}/archive/refs/tags/v${pkgver}.tar.gz"
   'deepevil-desktop.desktop'
   'deepevil-server.service'
 )
@@ -39,7 +39,7 @@ source=(
 sha256sums=(
   '0000000000000000000000000000000000000000000000000000000000000000'
   'd9e0432f14ae46e5942d55afd9c1b1ba9f6426240b391b8a7b22cb533d19057e'
-  'd4a6806a49a9d0ac982e13bf42e5b1e572d99652ce2af82c3f2de105935cd878'
+  '762bacdfad2789362f0fffad987c36fd5d1a294c2af220decd463c202500be64'
 )
 
 build() {

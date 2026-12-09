@@ -1,6 +1,6 @@
 [Unit]
 Description=DeepEvil v2.0 Sovereign AI Research Engine Daemon
-Documentation=https://github.com/eriktonon/deepevil
+Documentation=https://github.com/preceptor-os/deepevil
 After=network-online.target
 Wants=network-online.target
 

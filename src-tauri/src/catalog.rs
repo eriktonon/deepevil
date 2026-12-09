@@ -24,6 +24,7 @@ pub const MAX_ARCHIVE_ENTRIES: usize = 1024;
 pub const OFFICIAL_RUNTIME_URL_PREFIXES: &[&str] = &[
     "https://github.com/ggml-org/llama.cpp/releases/",
     "https://github.com/lightpanda-io/browser/releases/",
+    "https://github.com/preceptor-os/deepevil/releases/",
     "https://github.com/eriktonon/deepevil/releases/",
 ];
 
